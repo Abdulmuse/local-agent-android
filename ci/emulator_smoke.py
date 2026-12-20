@@ -2,7 +2,7 @@
 """Emulator core smoke test: drives the real UI via UiAutomator dumps.
 
 Covers: launch, Talk UI present, accessibility enable via adb,
-typed deterministic commands, Stop clearing state, model-state
+one typed command + share-intent command delivery, Stop clearing state, model-state
 honesty, calculator, notes (EN + Arabic via share intent, never
 auto-run), risky two-step confirmation + cancel, Models/Logs tab
 honesty + note-content privacy in Logs, open Settings via command
@@ -402,6 +402,56 @@ def type_command(text):
     return bool(run is not None and visible(xml,run) and tap(run))
 
 
+
+def field_text(xml):
+    node = find_exact(xml, "Command input")
+    return (node.get("text") or "") if node is not None else ""
+
+def share_draft(text, tag="share"):
+    """Deliver a command via ACTION_SEND draft-fill (v0.32).
+
+    Typed delivery kept failing identity/calculator/note in CI
+    (runs #51+): adb `input text` + IME autocorrect/suggestion
+    merging corrupts the draft, and taps can land on the keyboard
+    covering the fixed panel. The app's share handler fills the
+    draft exactly and never auto-runs (untrusted input), so this
+    is the reliable command path: verify the field holds the
+    EXACT text and status says Shared text ready, then the caller
+    taps Run. Exact field/status are logged every attempt."""
+    ensure_app_foreground("before-share-" + text[:20])
+    ensure_no_shade("before-share")
+    hide_keyboard(); time.sleep(0.4)
+    quoted = "'" + text.replace("'", "'\\''") + "'"
+    for attempt in range(2):
+        out = sh("am start -a android.intent.action.SEND "
+                 "-t text/plain --es android.intent.extra.TEXT "
+                 + quoted + f" -n {PKG}/.MainActivity")
+        print(f"  share attempt {attempt} for {text!r}: "
+              f"{out.strip()[:200]!r}")
+        for i in range(8):
+            xml = dump(f"{tag}-draft")
+            actual = field_text(xml)
+            print(f"  share poll {i}: field={actual!r} "
+                  f"status={status_text(xml)!r}")
+            if actual == text and \
+                    "Shared text ready" in status_text(xml):
+                return True
+            time.sleep(1)
+        print(f"  share draft mismatch for {text!r}; retrying")
+        return_agent(tag + "-retry")
+        hide_keyboard(); time.sleep(0.4)
+    return False
+
+def send_command(text):
+    """Share-intent draft fill + Run tap. No IME involved."""
+    if not share_draft(text, "send"):
+        return False
+    xml = dump("send-before-run")
+    run = find_exact(xml, "Run command")
+    print("  " + describe(xml, "Run command")
+          + f" field={field_text(xml)!r}")
+    return bool(run is not None and visible(xml, run) and tap(run))
+
 # --- v0.25 one-screen helpers: Diagnosis card is tall, so More /
 # Share / status card can be below the fold (run #34: 22 failures
 # from checking/tapping them without scrolling or expanding).
@@ -758,7 +808,7 @@ check("scroll command not stuck behind phantom task",
       find(xml, "Stopping current task") is None)
 
 # --- identity question answered instantly, honestly ---
-check("typed 'what model are you' runs", type_command("what model are you"))
+check("command 'what model are you' runs", send_command("what model are you"))
 time.sleep(2)
 xml = dump("04-identity"); shot("04-identity")
 check("identity answer is honest about missing model",
@@ -815,7 +865,7 @@ check("Stop reports ready state", ready_ok,
       "'Stopped. Ready.'/'Nothing was running. Ready.' visible "
       f"and not stuck; status={status_text(xml)!r} "
       f"last texts={stop_texts[:400]!r}")
-check("command after Stop runs", type_command("scroll down"))
+check("command after Stop runs", send_command("scroll down"))
 time.sleep(2)
 xml = dump("07-after-stop-command")
 check("no phantom-task queue after Stop",
@@ -825,8 +875,8 @@ check("no phantom-task queue after Stop",
 section("calculator")
 return_agent("08-before-calculator")
 # Calculator: deterministic local tool, exact answer.
-check("typed calculator runs",
-      type_command("calculate 6 times 7 plus 1"))
+check("calculator command runs",
+      send_command("calculate 6 times 7 plus 1"))
 xml = scroll_until_text("43", "08-calculator"); shot("08-calculator")
 check("calculator answer is 43",
       "43" in all_text(xml), f"status={status_text(xml)!r}")
@@ -835,21 +885,11 @@ section("notes")
 return_agent("09-before-notes")
 # Notes EN, then Arabic via share intent (adb cannot type Arabic;
 # ACTION_SEND fills the draft and must NOT auto-run).
-check("typed note runs", type_command("note that ci acceptance note"))
+check("note command runs", send_command("note that ci acceptance note"))
 xml = scroll_until_text("Note saved", "09-note-en")
 check("english note saved", "Note saved" in all_text(xml),
       f"status={status_text(xml)!r}")
-hide_keyboard()
-for attempt in range(2):
-    out = sh("am start -a android.intent.action.SEND -t text/plain "
-       "--es android.intent.extra.TEXT 'سجل ملاحظة اختبار عربي' "
-       f"-n {PKG}/.MainActivity")
-    print(f"  share am start attempt {attempt}: {out.strip()[:300]!r}")
-    xml = wait_text("Shared text ready", "10-arabic-shared", tries=8)
-    if "اختبار عربي" in all_text(xml):
-        break
-    print("  share not reflected; returning to Agent and retrying")
-    return_agent("10-arabic-retry")
+share_draft("سجل ملاحظة اختبار عربي", "10-arabic")
 hide_keyboard(); time.sleep(0.5)
 xml = dump("10-arabic-shared"); shot("10-arabic-shared")
 check("arabic shared text fills draft, not auto-run",
@@ -865,7 +905,7 @@ check("arabic note saved", "Note saved" in all_text(xml),
       f"status={status_text(xml)!r}")
 
 return_agent("12-before-list")
-check("list notes runs", type_command("list notes"))
+check("list notes runs", send_command("list notes"))
 xml = scroll_until_all(["Your notes", "ci acceptance note",
                         "اختبار عربي"], "12-list-notes")
 shot("12-list-notes")
@@ -881,7 +921,7 @@ check("list notes shows EN + AR notes",
 section("risky-confirm")
 return_agent("13-before-risky")
 # Risky: delete note 1 needs two-step; cancel at step 1, note survives.
-check("risky delete command runs", type_command("delete note 1"))
+check("risky delete command runs", send_command("delete note 1"))
 xml = wait_text("Risky action", "13-risky-dialog")
 shot("13-risky-dialog")
 check("risky confirmation appears (step 1 of 2)",
@@ -893,7 +933,7 @@ xml = scroll_until_text("Cancelled", "14-risky-cancelled")
 check("cancel executes nothing",
       "Cancelled — nothing was executed" in all_text(xml),
       f"status={status_text(xml)!r}")
-check("list notes after cancel runs", type_command("list notes"))
+check("list notes after cancel runs", send_command("list notes"))
 xml = scroll_until_all(["Your notes", "ci acceptance note",
                         "اختبار عربي"], "15-notes-survive")
 check("note survives cancelled delete",
@@ -933,7 +973,7 @@ return_agent("19-before-settings")
 # Open Settings via command + annotation: gated two-step, circles
 # Network, does NOT tap it (still in Settings afterwards).
 check("open Settings + annotate command runs",
-      type_command("open Settings then show me where Network is"))
+      send_command("open Settings then show me where Network is"))
 check("open Settings two-step confirmed",
       confirm_two_step("19-settings-confirm"))
 got = wait_pkg("com.android.settings")
@@ -965,7 +1005,7 @@ section("settings-scroll-back-home")
 return_agent("22-before-settings-scroll")
 # Scroll inside Settings via command.
 check("open Settings + scroll command runs",
-      type_command("open Settings then scroll down"))
+      send_command("open Settings then scroll down"))
 check("scroll two-step confirmed", confirm_two_step("22-scroll-confirm"))
 got = wait_pkg("com.android.settings")
 time.sleep(2)
@@ -978,7 +1018,7 @@ check("scroll command lands in Settings",
 # Back via command returns to Local Agent.
 xml = return_agent("24-before-back")
 check("open Settings + back command runs",
-      type_command("open Settings then go back"))
+      send_command("open Settings then go back"))
 check("back two-step confirmed", confirm_two_step("25-back-confirm"))
 got = wait_pkg(PKG)
 xml = dump("26-after-back"); shot("26-after-back")
@@ -988,7 +1028,7 @@ check("back command returns to Local Agent", got == PKG,
 # Home via command leaves both apps (launcher foreground).
 xml = return_agent("27-before-home")
 check("open Settings + home command runs",
-      type_command("open Settings then go home"))
+      send_command("open Settings then go home"))
 check("home two-step confirmed", confirm_two_step("28-home-confirm"))
 time.sleep(2)
 got = foreground_pkg()
