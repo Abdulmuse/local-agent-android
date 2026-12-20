@@ -134,6 +134,19 @@ public final class UiLogic {
         return "Setup needed \u2014 see Diagnosis. Quick commands only.";
     }
 
+    /**
+     * A finished result must be brought on screen. The Result card
+     * is first in the scroll content, but if the user (or CI) had
+     * scrolled down while the command ran, the async result lands
+     * above the fold and looks like nothing happened / stuck
+     * (run #43 list-notes EN+AR). Progress lines do not yank the
+     * scroll; only a terminal result does.
+     */
+    public static boolean shouldRevealResult(String result) {
+        if (result == null || result.trim().isEmpty()) return false;
+        return !"Working\u2026".equals(statusLine(result));
+    }
+
     /** v0.25 diagnosis row: check/cross + label + value. */
     public static String diagLine(boolean ok, String label, String value) {
         return (ok ? "\u2713 " : "\u2717 ") + label + ": " + value;

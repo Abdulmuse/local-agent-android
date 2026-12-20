@@ -672,6 +672,14 @@ public class MainActivity extends Activity {
             // actually visible immediately.
             render(true);
         }
+        // Terminal result: reveal the Result card at the top.
+        // Posted last so it wins over render(true)'s scroll
+        // restore; otherwise an async result (list notes) can
+        // land above the fold while the screen stays scrolled
+        // down and the user/CI never sees it (run #43).
+        if (UiLogic.shouldRevealResult(s) && scroll != null
+                && "Agent".equals(tab))
+            scroll.post(() -> scroll.scrollTo(0, 0));
     }
 
 
@@ -1118,7 +1126,7 @@ public class MainActivity extends Activity {
 
         // Self-diagnosis ALWAYS visible: why Poco differs.
         LinearLayout diag = card(content);
-        text(diag, "Diagnosis v0.28", 16, cText, true);
+        text(diag, "Diagnosis v0.29", 16, cText, true);
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         long voiceBytes = LocalModelEngine.modelFile(getFilesDir(),
@@ -1310,7 +1318,7 @@ public class MainActivity extends Activity {
      *  and the last recorded voice error. */
     private void shareDiagnostics(boolean a11y, boolean micOk,
             boolean voiceOk, long voiceBytes, String active) {
-        String txt = "Local Agent v0.28 diagnostics\n"
+        String txt = "Local Agent v0.29 diagnostics\n"
             + "Accessibility: " + (a11y ? "ON" : "OFF") + "\n"
             + "Microphone: " + (micOk ? "granted" : "not granted") + "\n"
             + "Voice model: " + (voiceOk ? "installed " : "not installed ")
@@ -1871,7 +1879,7 @@ public class MainActivity extends Activity {
                     boolean hadCard = resultView != null;
                     setResult(r);
                     speak(r);
-                    if (!hadCard && "Agent".equals(tab)) render(true);
+                    if (!hadCard && "Agent".equals(tab)) render();
                 }));
     }
 
