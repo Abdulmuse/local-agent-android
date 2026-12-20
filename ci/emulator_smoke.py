@@ -25,11 +25,16 @@ failures = []
 # and no recovery loop -- can hang the run. Exceeding a budget
 # aborts immediately with the failures collected so far.
 START = time.monotonic()
-GLOBAL_BUDGET = float(os.environ.get("SMOKE_GLOBAL_TIMEOUT", "480"))
+# Global stays below the workflow's 600s wrapper so artifacts upload.
+GLOBAL_BUDGET = float(os.environ.get("SMOKE_GLOBAL_TIMEOUT", "540"))
 SECTION_BUDGET = float(os.environ.get("SMOKE_SECTION_TIMEOUT", "90"))
-_section = ["launch", START + SECTION_BUDGET]
+_section = ["launch", START + SECTION_BUDGET, SECTION_BUDGET]
 
 class SmokeAbort(Exception):
+    pass
+
+class AdbTimeout(SmokeAbort):
+    """One adb call timed out; callers may retry within budget."""
     pass
 
 def _deadline_check(where):
@@ -38,12 +43,13 @@ def _deadline_check(where):
         raise SmokeAbort(f"global timeout {GLOBAL_BUDGET:.0f}s at {where}")
     if now > _section[1]:
         raise SmokeAbort(f"section '{_section[0]}' timeout "
-                         f"{SECTION_BUDGET:.0f}s at {where}")
+                         f"{_section[2]:.0f}s at {where}")
     return min(START + GLOBAL_BUDGET, _section[1]) - now
 
 def section(name, budget=None):
     _section[0] = name
-    _section[1] = time.monotonic() + (budget or SECTION_BUDGET)
+    _section[2] = budget or SECTION_BUDGET
+    _section[1] = time.monotonic() + _section[2]
     print(f"\n=== section {name} "
           f"(elapsed {time.monotonic()-START:.0f}s, "
           f"budget {budget or SECTION_BUDGET:.0f}s) ===")
@@ -55,14 +61,44 @@ def adb(*args, timeout=60):
                               text=True,
                               timeout=max(1, min(timeout, remaining)))
     except subprocess.TimeoutExpired:
-        raise SmokeAbort(f"adb timed out: {args[:3]}")
+        raise AdbTimeout(f"adb timed out: {args[:3]}")
 
-def sh(cmd):
-    return adb("shell", cmd).stdout
+def sh(cmd, timeout=60):
+    return adb("shell", cmd, timeout=timeout).stdout
 
 def dump(name):
-    sh("uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1")
-    xml = sh("cat /sdcard/window_dump.xml")
+    # UiAutomator intermittently hangs ("could not get idle state")
+    # or returns a truncated/stale file, especially around Settings
+    # transitions. One hang must not abort the whole run: retry with
+    # backoff, a short per-attempt timeout, a fresh output file each
+    # attempt, and XML validation -- all still inside the section /
+    # global budgets (deadline checks run before every adb call, and
+    # backoff never sleeps past the remaining budget).
+    xml = ""
+    last_err = "no attempt"
+    for attempt in range(4):
+        try:
+            sh("rm -f /sdcard/window_dump.xml", timeout=10)
+            out = sh("uiautomator dump /sdcard/window_dump.xml",
+                     timeout=20)
+            xml = sh("cat /sdcard/window_dump.xml", timeout=10)
+            if xml and nodes(xml):
+                break
+            last_err = (f"empty/invalid dump "
+                        f"(uiautomator: {out.strip()[:120]!r}, "
+                        f"xml_bytes={len(xml)})")
+        except AdbTimeout as e:
+            last_err = str(e)
+            xml = ""
+        if attempt < 3:
+            backoff = 1.0 * (2 ** attempt)  # 1s, 2s, 4s
+            remaining = _deadline_check(f"dump {name} retry")
+            print(f"[dump {name}] attempt {attempt + 1} failed: "
+                  f"{last_err}; retrying in {backoff:.0f}s")
+            time.sleep(min(backoff, max(0.0, remaining - 1)))
+    else:
+        raise SmokeAbort(f"uiautomator dump failed after 4 attempts "
+                         f"at {name}: {last_err}")
     with open(os.path.join(OUT, name + ".xml"), "w") as f:
         f.write(xml)
     # Always log what is actually on screen, so a failure is
@@ -968,7 +1004,7 @@ check("note content absent from Logs (EN + AR)",
 check("Agent tab tappable", tap_exact("Agent tab", "18-agent-tab"))
 xml = wait_text("Talk", "18-agent")
 
-section("settings-annotate")
+section("settings-annotate", budget=150)
 return_agent("19-before-settings")
 # Open Settings via command + annotation: gated two-step, circles
 # Network, does NOT tap it (still in Settings afterwards).
@@ -1001,7 +1037,7 @@ check("annotation result reported (circled, not tapped)",
       "Circled" in all_text(xml) or "is at the" in all_text(xml),
       f"status={status_text(xml)!r} texts={all_text(xml)[:400]!r}")
 
-section("settings-scroll-back-home")
+section("settings-scroll-back-home", budget=180)
 return_agent("22-before-settings-scroll")
 # Scroll inside Settings via command.
 check("open Settings + scroll command runs",
