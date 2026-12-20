@@ -501,6 +501,8 @@ public class LogicTests {
         check("tool calc parens pow", LocalTools.tryRun("calculate (2+3)^2").startsWith("25"));
         check("tool calc pow right-assoc", LocalTools.tryRun("calculate 2^3^2").startsWith("512"));
         check("tool calc word ops", LocalTools.tryRun("calculate 6 times 7 plus 1").startsWith("43"));
+        check("tool calc trailing stray letter", LocalTools.tryRun("calculate 6 times 7 plus 1g").startsWith("43"));
+        check("identity trailing stray letter", ConversationLogic.identityAnswer("what model are youg", null, false) != null);
         check("tool calc sqrt", LocalTools.tryRun("calculate sqrt(144)").startsWith("12"));
         check("tool calc factorial", LocalTools.tryRun("calculate 5!").startsWith("120"));
         check("tool calc modulo", LocalTools.tryRun("calculate 50 % 3").startsWith("2"));
