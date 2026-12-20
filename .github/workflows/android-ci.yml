@@ -27,9 +27,9 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
       - name: JVM logic tests
-        run: ./run-tests.sh
+        run: bash run-tests.sh
       - name: Build APK
-        run: ./build.sh
+        run: bash build.sh
       - name: Assert exact permission set
         run: |
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt2"
