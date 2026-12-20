@@ -4,7 +4,7 @@
 # Requires: JDK 17, Android SDK platform 35 + build-tools 35 (ANDROID_HOME or ~/android-sdk).
 set -euo pipefail
 cd "$(dirname "$0")"
-./fetch-deps.sh
+bash fetch-deps.sh
 SDK="${ANDROID_HOME:-$HOME/android-sdk}"
 BT="$SDK/build-tools/35.0.0"
 AJAR="$SDK/platforms/android-35/android.jar"
