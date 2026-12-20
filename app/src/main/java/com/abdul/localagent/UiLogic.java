@@ -75,6 +75,8 @@ public final class UiLogic {
             return "Ready. Give me a command.";
         String r = result.trim();
         String l = r.toLowerCase(java.util.Locale.ROOT);
+        if (l.startsWith("shared text ready"))
+            return "Shared text ready — tap Run command.";
         if (l.startsWith("nothing was running"))
             return "Nothing was running. Ready.";
         // ANY stopped result is the stopped state, never generic
