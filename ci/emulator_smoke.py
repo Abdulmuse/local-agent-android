@@ -360,21 +360,40 @@ def type_command(text):
     if field is None or not tap(field):
         return False
     time.sleep(0.8)
-    sh("input keyevent 123")  # move to end
-    # One device-side loop, not 120 adb round-trips.
-    sh("for i in $(seq 1 120); do input keyevent 67; done")
-    sh("input text " + text.replace(" ", "%s"))
-    time.sleep(0.5)
+    # Run #51: keyevent 123 (MOVE_END) + a 120x DEL loop timed out
+    # (each `input` spawn is slow) and left a suffix of the old
+    # draft after the cursor, so typed text gained a trailing
+    # stray char ("...youg") and identity/calculator/note failed.
+    # Clear fast and cursor-independently: Ctrl+A select-all
+    # (113=CTRL_LEFT, 29=A) + one DEL. Escape for the device
+    # shell: single-quote the arg, % -> %% (literal), space -> %s
+    # (adb input text encoding); apostrophes close/reopen quote.
+    def adb_text(t):
+        enc = t.replace("%", "%%").replace(" ", "%s")
+        return "'" + enc.replace("'", "'\\''") + "'"
+    typed_ok = False
+    for attempt in range(3):
+        sh("input keycombination 113 29")
+        time.sleep(0.3)
+        sh("input keyevent 67")
+        time.sleep(0.3)
+        sh("input text " + adb_text(text))
+        time.sleep(0.5)
+        xml = dump("typed")
+        node = find_exact(xml, "Command input")
+        actual = (node.get("text") or "") if node is not None else ""
+        print(f"  typed attempt {attempt}: field={actual!r} want={text!r}")
+        if actual.strip().lower() == text.strip().lower():
+            typed_ok = True
+            break
+    if not typed_ok:
+        print(f"  typed text mismatch for {text!r}")
+        return False
     # NO hide_keyboard()/BACK here (run #47 launcher): the fixed
     # panel rides above the IME (adjustResize) so Run is tappable
     # with the keyboard up, and the app hides the IME itself on
     # Run. A BACK to dismiss the IME races the async result
     # render and exits the activity to the launcher.
-    xml = dump("typed")
-    if text.lower() not in xml.lower():
-        print(f"  typed text not in hierarchy for {text!r}; "
-              f"status={status_text(xml)!r}")
-        return False
     run = find_exact(xml, "Run command")
     if run is not None and not visible(xml,run):
         swipe_mid(down=True)
