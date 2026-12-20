@@ -698,6 +698,10 @@ public class LogicTests {
                         .equals("Nothing was running. Ready."));
         check("status done ready",
                 UiLogic.statusLine("Scrolled down.").equals("Ready."));
+        check("status shared text ready",
+                UiLogic.statusLine("Shared text ready — review it, "
+                        + "then tap Run command.")
+                        .equals("Shared text ready — tap Run command."));
         check("status error ready",
                 UiLogic.statusLine("Voice error: no match")
                         .equals("Ready."));
