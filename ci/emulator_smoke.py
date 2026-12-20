@@ -3,7 +3,11 @@
 
 Covers: launch, Talk UI present, accessibility enable via adb,
 typed deterministic commands, Stop clearing state, model-state
-honesty (fresh install must not claim a ready/active executor).
+honesty, calculator, notes (EN + Arabic via share intent, never
+auto-run), risky two-step confirmation + cancel, Models/Logs tab
+honesty + note-content privacy in Logs, open Settings via command
+(two-step confirmed), annotation (show me where, no tap), scroll
+in Settings, back, home.
 
 Does NOT cover arm64 native inference or speech transcription;
 the x86_64 emulator cannot load the arm64 .so files.
@@ -155,7 +159,7 @@ def type_command(text):
         return False
     time.sleep(0.8)
     sh("input keyevent 123")  # move to end
-    for _ in range(40):
+    for _ in range(120):
         sh("input keyevent 67")  # delete existing draft
     sh("input text " + text.replace(" ", "%s"))
     time.sleep(0.5)
@@ -290,6 +294,195 @@ time.sleep(2)
 xml = dump("07-after-stop-command")
 check("no phantom-task queue after Stop",
       find(xml, "Stopping current task") is None)
+
+
+# --- expanded core acceptance (run 23 green baseline) ---
+def all_text(xml):
+    return " | ".join(((n.get("text") or "") + " " +
+                       (n.get("content-desc") or ""))
+                      for n in nodes(xml))
+
+def wait_text(needle, tag, tries=12):
+    xml = ""
+    for _ in range(tries):
+        xml = dump(tag)
+        if needle.lower() in all_text(xml).lower():
+            return xml
+        time.sleep(1)
+    return xml
+
+def foreground_pkg():
+    out = sh("dumpsys activity activities | grep -E "
+             "'topResumedActivity|mResumedActivity' | head -n 3")
+    m = re.search(r"([a-z][\w.]+)/[\w.$]+", out)
+    return m.group(1) if m else ""
+
+def wait_pkg(pkg, tries=12):
+    got = ""
+    for _ in range(tries):
+        got = foreground_pkg()
+        if got == pkg:
+            return got
+        time.sleep(1)
+    return got
+
+def tap_exact(name, tag):
+    xml = dump(tag)
+    node = find_exact(xml, name)
+    print("  " + describe(xml, name))
+    return bool(node is not None and visible(xml, node) and tap(node))
+
+def confirm_two_step(tag):
+    """Risky gate: step 1 -> step 2 (2s deliberate delay) -> execute."""
+    xml = wait_text("Risky action", tag + "-step1")
+    if "step 1 of 2" not in all_text(xml):
+        print(f"  no step-1 dialog; texts={all_text(xml)[:300]!r}")
+        return False
+    if not tap_exact("I understand — continue", tag + "-step1-tap"):
+        return False
+    xml = wait_text("Final confirmation", tag + "-step2")
+    if "step 2 of 2" not in all_text(xml):
+        return False
+    time.sleep(2.6)  # CONFIRM enables after the 2s delay
+    return tap_exact("CONFIRM — execute", tag + "-step2-tap")
+
+def return_agent(tag):
+    hide_keyboard()
+    sh(f"am start -n {PKG}/.MainActivity")
+    time.sleep(2)
+    return wait_text("Talk", tag)
+
+# Calculator: deterministic local tool, exact answer.
+check("typed calculator runs",
+      type_command("calculate 6 times 7 plus 1"))
+xml = wait_text("43", "08-calculator"); shot("08-calculator")
+check("calculator answer is 43",
+      "43" in all_text(xml), f"status={status_text(xml)!r}")
+
+# Notes EN, then Arabic via share intent (adb cannot type Arabic;
+# ACTION_SEND fills the draft and must NOT auto-run).
+check("typed note runs", type_command("note that ci acceptance note"))
+xml = wait_text("Note saved", "09-note-en")
+check("english note saved", "Note saved" in all_text(xml),
+      f"status={status_text(xml)!r}")
+sh("am start -a android.intent.action.SEND -t text/plain "
+   "--es android.intent.extra.TEXT 'سجل ملاحظة اختبار عربي' "
+   f"-n {PKG}/.MainActivity")
+time.sleep(2)
+xml = dump("10-arabic-shared"); shot("10-arabic-shared")
+check("arabic shared text fills draft, not auto-run",
+      "اختبار عربي" in all_text(xml)
+      and "Shared text ready" in all_text(xml)
+      and "Note saved" not in status_text(xml),
+      f"status={status_text(xml)!r}")
+check("arabic command runs on Run tap",
+      tap_exact("Run command", "10-arabic-run"))
+xml = wait_text("Note saved", "11-note-ar")
+check("arabic note saved", "Note saved" in all_text(xml),
+      f"status={status_text(xml)!r}")
+
+check("list notes runs", type_command("list notes"))
+xml = wait_text("Your notes", "12-list-notes"); shot("12-list-notes")
+check("list notes shows EN + AR notes",
+      "ci acceptance note" in all_text(xml)
+      and "اختبار عربي" in all_text(xml))
+
+# Risky: delete note 1 needs two-step; cancel at step 1, note survives.
+check("risky delete command runs", type_command("delete note 1"))
+xml = wait_text("Risky action", "13-risky-dialog")
+shot("13-risky-dialog")
+check("risky confirmation appears (step 1 of 2)",
+      "step 1 of 2" in all_text(xml)
+      and "Cancel — do nothing" in all_text(xml))
+check("risky cancel tappable",
+      tap_exact("Cancel — do nothing", "13-risky-cancel"))
+xml = wait_text("Cancelled", "14-risky-cancelled")
+check("cancel executes nothing",
+      "Cancelled — nothing was executed" in all_text(xml),
+      f"status={status_text(xml)!r}")
+check("list notes after cancel runs", type_command("list notes"))
+xml = wait_text("Your notes", "15-notes-survive")
+check("note survives cancelled delete",
+      "اختبار عربي" in all_text(xml)
+      and "ci acceptance note" in all_text(xml))
+
+# Models tab honesty on fresh install.
+check("Models tab tappable", tap_exact("Models tab", "16-models-tab"))
+xml = wait_text("Model presets", "16-models"); shot("16-models")
+mt = all_text(xml)
+check("Models tab honest: none installed, no ACTIVE, install offered",
+      "none installed yet" in mt and "ACTIVE" not in mt
+      and "Ready offline" not in mt and "Install" in mt,
+      f"texts={mt[:400]!r}")
+
+# Logs tab: sessions recorded, note CONTENT never in logs.
+check("Logs tab tappable", tap_exact("Logs tab", "17-logs-tab"))
+xml = wait_text("Activity logs", "17-logs"); shot("17-logs")
+lt = all_text(xml)
+check("Logs tab opens with encrypted sessions",
+      "Encrypted on this phone" in lt
+      and "No sessions yet" not in lt)
+check("note content absent from Logs (EN + AR)",
+      "ci acceptance note" not in lt and "اختبار عربي" not in lt)
+check("Agent tab tappable", tap_exact("Agent tab", "18-agent-tab"))
+xml = wait_text("Talk", "18-agent")
+
+# Open Settings via command + annotation: gated two-step, circles
+# Network, does NOT tap it (still in Settings afterwards).
+check("open Settings + annotate command runs",
+      type_command("open Settings then show me where Network is"))
+check("open Settings two-step confirmed",
+      confirm_two_step("19-settings-confirm"))
+got = wait_pkg("com.android.settings")
+xml = dump("20-settings-annotation"); shot("20-settings-annotation")
+settings_texts_before = set(all_text(xml).split(" | "))
+check("Settings opened via command",
+      got == "com.android.settings", f"foreground={got!r}")
+check("annotation target visible, not tapped",
+      "Network" in all_text(xml)
+      and foreground_pkg() == "com.android.settings")
+xml = return_agent("21-after-annotation")
+check("annotation result reported (circled, not tapped)",
+      "Circled" in all_text(xml) or "is at the" in all_text(xml),
+      f"status={status_text(xml)!r} texts={all_text(xml)[:300]!r}")
+
+# Scroll inside Settings via command.
+check("open Settings + scroll command runs",
+      type_command("open Settings then scroll down"))
+check("scroll two-step confirmed", confirm_two_step("22-scroll-confirm"))
+got = wait_pkg("com.android.settings")
+time.sleep(2)
+xml = dump("23-settings-scrolled"); shot("23-settings-scrolled")
+settings_texts_after = set(all_text(xml).split(" | "))
+check("scroll in Settings changes visible items",
+      got == "com.android.settings"
+      and settings_texts_after != settings_texts_before,
+      f"foreground={got!r} new={sorted(settings_texts_after - settings_texts_before)[:6]}")
+
+# Back via command returns to Local Agent.
+xml = return_agent("24-before-back")
+check("open Settings + back command runs",
+      type_command("open Settings then go back"))
+check("back two-step confirmed", confirm_two_step("25-back-confirm"))
+got = wait_pkg(PKG)
+xml = dump("26-after-back"); shot("26-after-back")
+check("back command returns to Local Agent", got == PKG,
+      f"foreground={got!r}")
+
+# Home via command leaves both apps (launcher foreground).
+xml = return_agent("27-before-home")
+check("open Settings + home command runs",
+      type_command("open Settings then go home"))
+check("home two-step confirmed", confirm_two_step("28-home-confirm"))
+time.sleep(2)
+got = foreground_pkg()
+xml = dump("29-after-home"); shot("29-after-home")
+check("home command goes to launcher",
+      got not in (PKG, "com.android.settings", ""),
+      f"foreground={got!r}")
+xml = return_agent("30-final-agent")
+check("agent relaunchable after home",
+      visible(xml, find_exact(xml, "Talk")))
 
 # --- crash check ---
 log = sh("logcat -d -t 400")
