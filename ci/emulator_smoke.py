@@ -926,9 +926,10 @@ return_agent("08b-before-volume")
 # just raise once) and report the measured percentage.
 check("volume level command runs",
       send_command("set volume to 50 percent"))
-xml = scroll_until_text("Volume 50%", "08b-volume"); shot("08b-volume")
+xml = scroll_until_text("Volume set to 50%", "08b-volume"); shot("08b-volume")
 check("volume level reported as 50%",
-      "Volume 50%" in all_text(xml), f"status={status_text(xml)!r}")
+      "Volume set to 50%" in all_text(xml),
+      f"status={status_text(xml)!r}")
 
 section("notes")
 return_agent("09-before-notes")
