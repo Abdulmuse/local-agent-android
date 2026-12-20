@@ -723,6 +723,19 @@ public class LogicTests {
                 UiLogic.nextStatus("Working…",
                         "Nothing was running. Ready. Give me a command.")
                         .equals("Nothing was running. Ready."));
+        // Run #34: initial status never fake-Ready on fresh install.
+        check("initialStatus fresh is setup needed",
+                UiLogic.initialStatus(false, true, false, false)
+                        .startsWith("Setup needed"));
+        check("initialStatus missing voice not ready",
+                !UiLogic.initialStatus(true, true, false, true)
+                        .startsWith("Ready"));
+        check("initialStatus missing executor not ready",
+                !UiLogic.initialStatus(true, true, true, false)
+                        .startsWith("Ready"));
+        check("initialStatus complete is ready",
+                UiLogic.initialStatus(true, true, true, true)
+                        .equals("Ready. Give me a command."));
         check("diagLine ok", UiLogic.diagLine(true,"Accessibility","ON").contains("Accessibility: ON"));
         check("worksWithoutAccessibility open", UiLogic.worksWithoutAccessibility("open Camera"));
         check("worksWithoutAccessibility flashlight", UiLogic.worksWithoutAccessibility("flashlight on"));
