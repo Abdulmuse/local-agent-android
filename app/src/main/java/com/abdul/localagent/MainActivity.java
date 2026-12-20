@@ -936,12 +936,9 @@ public class MainActivity extends Activity {
                             Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         }
 
-        if (active == null)
-            installCard(content, AgentQuality.BEST_MODEL_ID,
-                    "Install the best model");
-        if (!modelInstalled("whisper-small-asr"))
-            installCard(content, "whisper-small-asr",
-                    "Install offline voice (Arabic + English)");
+        // Talk-first: Command/Talk/Stop come before install cards
+        // so they are visible on launch without scrolling (fresh
+        // install included). Install cards render after Result.
 
         LinearLayout cmd = card(content);
         text(cmd, "Command", 13, cMuted, true);
@@ -965,6 +962,70 @@ public class MainActivity extends Activity {
         });
         cmd.addView(input, matchWrap(8));
         inputView = input;
+
+        Button runBtn = button(cmd, "Run command", BTN_SECONDARY,
+                R.drawable.ic_play,
+                v -> runCommand(input.getText().toString()));
+        runBtn.setContentDescription("Run command");
+
+        LinearLayout voiceRow = row(cmd, 4);
+        Button mic = button(voiceRow,
+                speech.isRecording() ? "Listening… tap to stop" : "🎙  Talk",
+                BTN_PRIMARY, R.drawable.ic_mic, v -> startVoice(false));
+        mic.setContentDescription("Talk");
+        mic.setMinHeight(dp(76));
+        mic.setTextSize(19);
+        micButton = mic;
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mp.topMargin = dp(10);
+        mp.rightMargin = dp(10);
+        mic.setLayoutParams(mp);
+        Button stop = button(voiceRow, "Stop", BTN_DANGER, R.drawable.ic_stop,
+                v -> hardStop());
+        stop.setContentDescription("Stop");
+        stop.setMinHeight(dp(76));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(10);
+        stop.setLayoutParams(sp);
+
+        micLevelBar = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        micLevelBar.setMax(1000);
+        micLevelBar.setVisibility(speech.isRecording()
+                ? View.VISIBLE : View.GONE);
+        cmd.addView(micLevelBar, matchWrap(10));
+        micLevelText = text(cmd, speech.isRecording()
+                        ? "Listening… speak now, tap Push to talk again to stop"
+                        : "", 13, cAccent, true);
+        micLevelText.setPadding(0, dp(6), 0, 0);
+        boolean micGranted = checkSelfPermission(
+                Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean showDiag = UiLogic.showVoiceDiag(detailed(), micGranted,
+                speech.isReady());
+        if (showDiag)
+            text(cmd, voiceDiagSummary(), 12.5f, cMuted, false)
+                    .setPadding(0, dp(10), 0, 0);
+        LinearLayout voiceDiagRow = row(cmd, 2);
+        voiceDiagRow.setVisibility(showDiag ? View.VISIBLE : View.GONE);
+        Button testVoice = button(voiceDiagRow, "Test voice", BTN_GHOST,
+                R.drawable.ic_mic, v -> startVoice(true));
+        LinearLayout.LayoutParams tvp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tvp.topMargin = dp(4);
+        testVoice.setLayoutParams(tvp);
+        Button voiceSetup = button(voiceDiagRow, "Voice setup / diagnostics",
+                BTN_GHOST, R.drawable.ic_setup,
+                v -> { tab = "Setup"; render(); });
+        LinearLayout.LayoutParams vsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        vsp.topMargin = dp(4);
+        voiceSetup.setLayoutParams(vsp);
 
         String[] examples = {"open Camera", "flashlight on", "scroll down",
                 "read screen", "battery", "set timer 5", "volume up", "back",
@@ -1008,64 +1069,6 @@ public class MainActivity extends Activity {
                 + "removes the ring. "
                 + "No model or internet needed.",
                 12.5f, cMuted, false).setPadding(0, dp(10), 0, 0);
-        button(cmd, "Run command", BTN_SECONDARY, R.drawable.ic_play,
-                v -> runCommand(input.getText().toString()));
-
-        LinearLayout voiceRow = row(cmd, 4);
-        Button mic = button(voiceRow,
-                speech.isRecording() ? "Listening… tap to stop" : "🎙  Talk",
-                BTN_PRIMARY, R.drawable.ic_mic, v -> startVoice(false));
-        mic.setMinHeight(dp(76));
-        mic.setTextSize(19);
-        micButton = mic;
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mp.topMargin = dp(10);
-        mp.rightMargin = dp(10);
-        mic.setLayoutParams(mp);
-        Button stop = button(voiceRow, "Stop", BTN_DANGER, R.drawable.ic_stop,
-                v -> hardStop());
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = dp(10);
-        stop.setLayoutParams(sp);
-
-        micLevelBar = new android.widget.ProgressBar(this, null,
-                android.R.attr.progressBarStyleHorizontal);
-        micLevelBar.setMax(1000);
-        micLevelBar.setVisibility(speech.isRecording()
-                ? View.VISIBLE : View.GONE);
-        cmd.addView(micLevelBar, matchWrap(10));
-        micLevelText = text(cmd, speech.isRecording()
-                        ? "Listening… speak now, tap Push to talk again to stop"
-                        : "", 13, cAccent, true);
-        micLevelText.setPadding(0, dp(6), 0, 0);
-        boolean micGranted = checkSelfPermission(
-                Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED;
-        boolean showDiag = UiLogic.showVoiceDiag(detailed(), micGranted,
-                speech.isReady());
-        if (showDiag)
-            text(cmd, voiceDiagSummary(), 12.5f, cMuted, false)
-                    .setPadding(0, dp(10), 0, 0);
-        LinearLayout voiceDiagRow = row(cmd, 2);
-        voiceDiagRow.setVisibility(showDiag ? View.VISIBLE : View.GONE);
-        Button testVoice = button(voiceDiagRow, "Test voice", BTN_GHOST,
-                R.drawable.ic_mic, v -> startVoice(true));
-        LinearLayout.LayoutParams tvp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        tvp.topMargin = dp(4);
-        testVoice.setLayoutParams(tvp);
-        Button voiceSetup = button(voiceDiagRow, "Voice setup / diagnostics",
-                BTN_GHOST, R.drawable.ic_setup,
-                v -> { tab = "Setup"; render(); });
-        LinearLayout.LayoutParams vsp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        vsp.topMargin = dp(4);
-        voiceSetup.setLayoutParams(vsp);
 
         if (!resultText.isEmpty()) {
             LinearLayout res = card(content);
@@ -1079,6 +1082,13 @@ public class MainActivity extends Activity {
         } else {
             resultView = null;
         }
+
+        if (active == null)
+            installCard(content, AgentQuality.BEST_MODEL_ID,
+                    "Install the best model");
+        if (!modelInstalled("whisper-small-asr"))
+            installCard(content, "whisper-small-asr",
+                    "Install offline voice (Arabic + English)");
 
         if (!detailed()) return;
         LinearLayout help = card(content);

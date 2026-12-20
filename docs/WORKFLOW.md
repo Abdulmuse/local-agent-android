@@ -29,3 +29,5 @@ cycles until the core acceptance checklist passes on a real device.
   downloads; internet only for user-tapped downloads.
 - Two-step confirmation for risky actions; hard-deny banking/password/OTP.
 - No scheduled improvement cron until CI core + device acceptance pass.
+
+Abdul standing instruction 2026-12-20: all permissions allowed for this project workflow; do not wait for his acceptance again. Proceed autonomously develop/test/push/CI iterate. (System approval cards may still appear; that is runtime, not Muse asking.)

@@ -49,6 +49,27 @@ def find(xml, needle):
                 return node
     return None
 
+def screen_h(xml):
+    try:
+        m=re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",
+                   ET.fromstring(xml).get("bounds",""))
+        return int(m.group(4)) if m else 10**9
+    except Exception:
+        return 10**9
+
+def visible(xml,node):
+    if not node: return False
+    m=re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.get("bounds",""))
+    if not m: return False
+    x1,y1,x2,y2=map(int,m.groups())
+    return x2>x1 and y2>y1 and y1>=0 and y2<=screen_h(xml)
+
+def find_exact(xml,needle):
+    for node in nodes(xml):
+        if needle in ((node.get("text") or ""),(node.get("content-desc") or "")):
+            return node
+    return find(xml,needle)
+
 def tap(node):
     m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not m:
@@ -65,7 +86,10 @@ def check(name, cond, detail=""):
 
 def type_command(text):
     xml = dump("before-type")
-    field = find(xml, "Command input")
+    field = find_exact(xml, "Command input")
+    if field and not visible(xml,field):
+        sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+        xml=dump("before-type-scrolled"); field=find_exact(xml,"Command input")
     if not field or not tap(field):
         return False
     time.sleep(0.8)
@@ -77,8 +101,13 @@ def type_command(text):
     sh("input keyevent 111")  # hide keyboard (ESC)
     time.sleep(0.8)
     xml = dump("typed")
-    run = find(xml, "Run command")
-    return bool(run and tap(run))
+    if text.lower() not in xml.lower():
+        print(f"  typed text not in hierarchy for {text!r}")
+    run = find_exact(xml, "Run command")
+    if run and not visible(xml,run):
+        sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+        xml=dump("typed-scrolled"); run=find_exact(xml,"Run command")
+    return bool(run and visible(xml,run) and tap(run))
 
 # --- launch ---
 sh(f"am force-stop {PKG}")
@@ -87,9 +116,12 @@ sh(f"am start -n {PKG}/.MainActivity")
 time.sleep(4)
 xml = dump("01-launch"); shot("01-launch")
 check("app launches to Agent screen", find(xml, "What should I do") is not None)
-check("Talk button present", find(xml, "Talk") is not None)
-check("Command input present", find(xml, "Command input") is not None)
-check("Stop button present", find(xml, "Stop") is not None)
+check("Talk button present and visible on launch",
+      visible(xml, find_exact(xml, "Talk")))
+check("Command input present and visible on launch",
+      visible(xml, find_exact(xml, "Command input")))
+check("Stop button present and visible on launch",
+      visible(xml, find_exact(xml, "Stop")))
 
 # --- model-state honesty on fresh install ---
 check("no fake ready executor on fresh install",
@@ -125,8 +157,11 @@ check("identity answer is honest about missing model",
 
 # --- Stop clears state, next command still runs ---
 xml = dump("05-before-stop")
-stop = find(xml, "Stop")
-check("Stop tappable", bool(stop and tap(stop)))
+stop = find_exact(xml, "Stop")
+if stop and not visible(xml,stop):
+    sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+    xml=dump("05-before-stop-scrolled"); stop=find_exact(xml,"Stop")
+check("Stop tappable", bool(stop and visible(xml,stop) and tap(stop)))
 time.sleep(1)
 xml = dump("06-after-stop"); shot("06-after-stop")
 check("Stop reports ready state",
