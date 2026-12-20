@@ -723,6 +723,16 @@ public class LogicTests {
                 UiLogic.nextStatus("Working…",
                         "Nothing was running. Ready. Give me a command.")
                         .equals("Nothing was running. Ready."));
+        // Run #43: terminal results reveal; progress does not yank.
+        check("reveal list-notes result",
+                UiLogic.shouldRevealResult(
+                    "Your notes (newest first):\n1. x"));
+        check("reveal stopped result",
+                UiLogic.shouldRevealResult("Stopped. Ready."));
+        check("no reveal working",
+                !UiLogic.shouldRevealResult("Working\u2026"));
+        check("no reveal empty",
+                !UiLogic.shouldRevealResult(""));
         // Run #34: initial status never fake-Ready on fresh install.
         check("initialStatus fresh is setup needed",
                 UiLogic.initialStatus(false, true, false, false)
