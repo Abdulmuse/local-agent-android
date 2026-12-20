@@ -105,6 +105,14 @@ public class MainActivity extends Activity {
     // Preserved UI state across re-renders
     private String commandDraft = "";
     private String resultText = "";
+    /** Latest result, process-wide: a command that finishes while
+     *  another app is foreground (annotation in Settings) delivers
+     *  its callback to this instance; if Android recreated the
+     *  activity meanwhile, the new instance restored the stale
+     *  saved-instance result ("Working…"/previous) and overwrote
+     *  the terminal result. In-process only — never persisted to
+     *  disk (results can contain private note content). */
+    private static volatile String lastResultText = "";
     private TextView resultView;
     /** Persistent status in the fixed command panel (always on
      *  screen, unlike the result card in the scroll content). */
@@ -256,6 +264,7 @@ public class MainActivity extends Activity {
                 tab = "Agent";
                 resultText = "Shared text ready — review it, then tap "
                         + "Run command. Nothing runs automatically.";
+                lastResultText = resultText;
                 i.removeExtra(Intent.EXTRA_TEXT);
             }
         }
@@ -298,6 +307,15 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // Adopt a terminal result delivered to a previous instance
+        // while another app was foreground (annotation): never let
+        // a recreated activity repaint its stale saved result over
+        // it. Progress lines do not replace a terminal result.
+        String last = lastResultText;
+        if (last != null && !last.trim().isEmpty()
+                && !last.equals(resultText)
+                && UiLogic.shouldRevealResult(last))
+            resultText = last;
         render(); // refresh accessibility/model status chips
     }
 
@@ -653,6 +671,7 @@ public class MainActivity extends Activity {
         // stopped status (run #20); only a real next command does.
         if (s == null || s.trim().isEmpty()) return;
         resultText = s;
+        lastResultText = s;
         // Fixed-panel status updates on EVERY result path (exec
         // Working…, progress, completion, hardStop Stopped. Ready.)
         // so the state is visible even when the result card is
@@ -1513,6 +1532,7 @@ public class MainActivity extends Activity {
             saveVoiceError(msg);
             if (!"Agent".equals(tab)) tab = "Agent";
             resultText = msg;
+            lastResultText = msg;
             render();
         }
     }
@@ -1523,7 +1543,8 @@ public class MainActivity extends Activity {
     private void startVoice(boolean testOnly) {
         if (tts != null && tts.isSpeaking()) tts.stop(); // tap barge-in
         if (!"Agent".equals(tab)) { tab = "Agent"; render(); }
-        if (resultView == null) { resultText = "Listening…"; render(); }
+        if (resultView == null) { resultText = "Listening…";
+            lastResultText = resultText; render(); }
         final EditText input = inputView;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {

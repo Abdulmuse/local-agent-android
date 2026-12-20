@@ -79,6 +79,34 @@ public final class UiLogic {
             return "Shared text ready — tap Run command.";
         if (l.startsWith("nothing was running"))
             return "Nothing was running. Ready.";
+        // Annotation outcome must survive in the fixed panel: the
+        // command finishes while the TARGET app is foreground, so
+        // when the user returns, a generic "Ready." overwrote the
+        // only visible evidence that anything was circled (the
+        // full result card can be below the fold / lost on
+        // activity recreation). Keep the circled label + not-tapped.
+        if (l.startsWith("circled")) {
+            int a = r.indexOf('\u201c'), b = r.indexOf('\u201d');
+            String label = (a >= 0 && b > a)
+                    ? r.substring(a, b + 1) : "target";
+            return "Circled " + label + " \u2014 not tapped. Ready.";
+        }
+        if (r.startsWith("\u062d\u062f\u0651\u062f\u062a")
+                || r.startsWith("\u062d\u062f\u062f\u062a")) {
+            int a = r.indexOf('\u201c'), b = r.indexOf('\u201d');
+            String label = (a >= 0 && b > a)
+                    ? r.substring(a, b + 1) : "";
+            return "\u062d\u062f\u0651\u062f\u062a " + label
+                    + " \u2014 \u0645\u0627 \u0636\u063a\u0637\u062a\u0647.";
+        }
+        if (l.startsWith("highlight cleared"))
+            return "Highlight cleared. Ready.";
+        if (l.startsWith("i can't see") && l.contains("on this screen")) {
+            int a = r.indexOf('\u201c'), b = r.indexOf('\u201d');
+            String label = (a >= 0 && b > a)
+                    ? r.substring(a, b + 1) : "that";
+            return "Can't see " + label + " on this screen. Ready.";
+        }
         // ANY stopped result is the stopped state, never generic
         // "Ready." (CI run #17: hierarchy texts contained
         // "Stopped. Ready." while the status node read "Ready.").
