@@ -45,7 +45,11 @@ public final class CommandParser {
                 // search and WhatsApp chat-open operate a screen, so
                 // hard-deny foreground still applies to those.
                 return !(arg.startsWith("search:")
-                        || arg.startsWith("whatsapp:"));
+                        || arg.startsWith("whatsapp:")
+                        || arg.startsWith("longpress:")
+                        || arg.startsWith("doubletap:")
+                        || arg.startsWith("settingssearch:")
+                        || arg.startsWith("refresh:"));
             return isDeviceAction() || kind == Kind.OPEN_APP
                     || kind == Kind.BACK || kind == Kind.HOME
                     || kind == Kind.RECENTS || kind == Kind.DIAL;
@@ -124,6 +128,20 @@ public final class CommandParser {
         if (ToolPackLogic.parseCommand(unwaked != null ? unwaked : c) != null) {
             out.add(new Step(Kind.TOOLPACK, unwaked != null ? unwaked : c, c));
             return out;
+        }
+        // "turn off wifi and bluetooth" = two settings panels, not
+        // one unknown blob. Only when BOTH sides are known toggles.
+        {
+            java.util.regex.Matcher tm = java.util.regex.Pattern.compile(
+                "(?i)^turn (on|off) (.+?) and (.+)$").matcher(c);
+            if (tm.matches()) {
+                String a = toggleKey(tm.group(2)), b = toggleKey(tm.group(3));
+                if (a != null && b != null) {
+                    out.add(new Step(Kind.FAST, "settings:" + a, c));
+                    out.add(new Step(Kind.FAST, "settings:" + b, c));
+                    return out;
+                }
+            }
         }
         // Split multi-step: "open X then tap Y and then scroll down".
         // Also split natural follow-ups that used to be swallowed into an
@@ -380,8 +398,23 @@ public final class CommandParser {
         String l = raw.toLowerCase(Locale.ROOT).replaceAll("[.!?]+$", "").trim();
         if (l.equals("stop") || l.equals("cancel") || l.equals("abort"))
             return new Step(Kind.STOP, "", raw);
-        if (l.equals("back") || l.equals("go back")) return new Step(Kind.BACK, "", raw);
-        if (l.equals("home") || l.equals("go home")) return new Step(Kind.HOME, "", raw);
+        if (l.equals("back") || l.equals("go back")
+                || l.equals("press back") || l.equals("tap back")
+                || l.equals("press the back button"))
+            return new Step(Kind.BACK, "", raw);
+        if (l.equals("home") || l.equals("go home")
+                || l.equals("home screen") || l.equals("go to home screen")
+                || l.equals("go to the home screen")
+                || l.equals("take me home") || l.equals("press home"))
+            return new Step(Kind.HOME, "", raw);
+        if (l.equals("go to top") || l.equals("scroll to top")
+                || l.equals("scroll to the top"))
+            return new Step(Kind.SCROLL, "top", raw);
+        if (l.equals("go to bottom") || l.equals("scroll to bottom")
+                || l.equals("scroll to the bottom"))
+            return new Step(Kind.SCROLL, "bottom", raw);
+        if (l.equals("page down")) return new Step(Kind.SCROLL, "down", raw);
+        if (l.equals("page up")) return new Step(Kind.SCROLL, "up", raw);
         if (l.contains("recents") || l.contains("recent apps"))
             return new Step(Kind.RECENTS, "", raw);
 // ---- Deterministic fast paths (Skydive/Paolo level: most
@@ -390,9 +423,22 @@ public final class CommandParser {
         // settings deep-link, not an app named "bluetooth settings".
         Step fast = parseFast(raw, l);
         if (fast != null) return fast;
-        if (l.startsWith("open ") || l.startsWith("launch ") || l.startsWith("start "))
-            return new Step(Kind.OPEN_APP,
-                    stripAppFiller(raw.substring(raw.indexOf(' ') + 1).trim()), raw);
+        if (l.matches("^(?:check|show|open) my (e-?mail|inbox)$"))
+            return new Step(Kind.OPEN_APP, "email", raw);
+        if (l.matches("^(?:show|open) my (photos|pictures|gallery)$"))
+            return new Step(Kind.OPEN_APP, "photos", raw);
+        if (l.startsWith("open ") || l.startsWith("launch ") || l.startsWith("start ")
+                || l.startsWith("go to ") || l.startsWith("switch to ")
+                || l.startsWith("go back to ")) {
+            String rest = raw.substring(raw.indexOf(' ') + 1).trim();
+            String rl = rest.toLowerCase(Locale.ROOT);
+            if (rl.startsWith("to ")) rest = rest.substring(3).trim();
+            if (rl.startsWith("back to ")) rest = rest.substring(8).trim();
+            if (rest.toLowerCase(Locale.ROOT).startsWith("the "))
+                rest = rest.substring(4).trim();
+            if (!rest.isEmpty())
+                return new Step(Kind.OPEN_APP, stripAppFiller(rest), raw);
+        }
         if (l.startsWith("tell it ") || l.startsWith("ask it ")
                 || l.startsWith("say to it ")) {
             // Follow-up instruction for the just-opened app: hand the actual
@@ -405,12 +451,22 @@ public final class CommandParser {
             }
             return new Step(Kind.UNKNOWN, rest, raw);
         }
-        if (l.startsWith("tap ") || l.startsWith("click ") || l.startsWith("press "))
-            return new Step(Kind.TAP_TEXT, raw.substring(raw.indexOf(' ') + 1).trim(), raw);
+        if (l.startsWith("tap ") || l.startsWith("click ") || l.startsWith("press ")) {
+            String t = raw.substring(raw.indexOf(' ') + 1).trim();
+            String tl = t.toLowerCase(Locale.ROOT);
+            if (tl.startsWith("the ")) t = t.substring(4).trim();
+            if (t.toLowerCase(Locale.ROOT).endsWith(" button"))
+                t = t.substring(0, t.length() - 7).trim();
+            if (!t.isEmpty()) return new Step(Kind.TAP_TEXT, t, raw);
+        }
         if (l.startsWith("type ") || l.startsWith("write ") || l.startsWith("enter "))
             return new Step(Kind.TYPE_TEXT, raw.substring(raw.indexOf(' ') + 1).trim(), raw);
         if (l.startsWith("scroll")) {
-            String dir = l.contains("up") ? "up" : l.contains("left") ? "left"
+            // "scroll to top" used to scroll DOWN (no "up" in it).
+            String dir = l.contains("top") ? "top"
+                    : l.contains("bottom") ? "bottom"
+                    : l.matches(".*\\bup\\b.*") ? "up"
+                    : l.contains("left") ? "left"
                     : l.contains("right") ? "right" : "down";
             return new Step(Kind.SCROLL, dir, raw);
         }
@@ -426,15 +482,43 @@ public final class CommandParser {
             return new Step(Kind.READ_SCREEN, "", raw);
         if (l.contains("flashlight") || l.contains("torch"))
             return new Step(Kind.FLASHLIGHT, l.contains("off") ? "off" : "on", raw);
-        if (l.contains("volume"))
-            return new Step(Kind.VOLUME, l.contains("down") ? "down"
+        if (l.equals("mute") || l.equals("mute volume")
+                || l.equals("silence")) return new Step(Kind.VOLUME, "mute", raw);
+        if (l.equals("unmute") || l.equals("unmute volume"))
+            return new Step(Kind.VOLUME, "unmute", raw);
+        if (l.contains("volume") || l.equals("louder")
+                || l.equals("make it louder") || l.equals("quieter")
+                || l.equals("make it quieter")) {
+            // "set volume to 50 percent" used to just raise it once.
+            java.util.regex.Matcher vm = java.util.regex.Pattern.compile(
+                "(\\d{1,3})\\s*(?:%|percent)").matcher(l);
+            if (vm.find() && (l.contains("set") || l.contains("to")
+                    || l.startsWith("volume")))
+                return new Step(Kind.VOLUME,
+                        "level:" + clampPercent(
+                                Integer.parseInt(vm.group(1))), raw);
+            if (l.contains("max") || l.contains("full")
+                    || l.contains("all the way up"))
+                return new Step(Kind.VOLUME, "level:100", raw);
+            if (l.contains("min") || l.contains("all the way down"))
+                return new Step(Kind.VOLUME, "level:0", raw);
+            return new Step(Kind.VOLUME,
+                    (l.contains("down") || l.contains("quieter")) ? "down"
+                    : l.contains("unmute") ? "unmute"
                     : l.contains("mute") ? "mute" : "up", raw);
+        }
         if (l.contains("battery")) return new Step(Kind.BATTERY, "", raw);
         if (l.contains("what time") || l.equals("time") || l.contains("what's the time"))
             return new Step(Kind.TIME, "", raw);
+        if (l.matches("^(?:what(?:'s| is)? (?:the )?(?:date|day)(?: today)?"
+                + "|what day is it|today's date|date|day)$"))
+            return new Step(Kind.TIME, "date", raw);
         if (l.contains("timer")) return new Step(Kind.TIMER, l, raw);
-        if (l.contains("alarm")) return new Step(Kind.ALARM, l, raw);
-        if (l.startsWith("call ") || l.startsWith("dial "))
+        if (l.contains("alarm") || l.matches(
+                "^wake me(?: up)? (?:at|by) .+"))
+            return new Step(Kind.ALARM, l, raw);
+        if (l.startsWith("call ") || l.startsWith("dial ")
+                || l.startsWith("phone "))
             return new Step(Kind.DIAL, raw.substring(raw.indexOf(' ') + 1).trim(), raw);
         // Built-in offline tools (calculator/converter/…) — instant,
         // deterministic, no model, no network. Checked last so device
@@ -492,8 +576,14 @@ public final class CommandParser {
         if (m.matches()) return new Step(Kind.FAST,
                 "settings:" + settingsKey(m.group(1)), raw);
         m = java.util.regex.Pattern.compile(
+            "^(?:enable|disable|turn on|turn off) "
+            + "(wi-?fi|bluetooth|nfc|airplane mode|hotspot|mobile data|"
+            + "location|do not disturb|gps|dark mode)$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "settings:" + settingsKey(m.group(1)), raw);
+        m = java.util.regex.Pattern.compile(
             "^(wi-?fi|bluetooth|nfc|airplane mode|hotspot|mobile data|"
-            + "location) (?:on|off)$").matcher(l);
+            + "location|do not disturb|gps|dark mode) (?:on|off)$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
                 "settings:" + settingsKey(m.group(1)), raw);
         // "open Settings" stays OPEN_APP (gated, CI chains rely on
@@ -536,7 +626,7 @@ public final class CommandParser {
                 "youtube-play:" + raw.substring(5,
                         raw.toLowerCase(Locale.ROOT).lastIndexOf(" on youtube")).trim(), raw);
         m = java.util.regex.Pattern.compile(
-            "^(?:search for|find) (.+?) on youtube$").matcher(l);
+            "^(?:search(?: for)?|find) (.+?) on youtube$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
                 "youtube:" + m.group(1).trim(), raw);
         m = java.util.regex.Pattern.compile(
@@ -549,16 +639,84 @@ public final class CommandParser {
             "^youtube (.+)$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
                 "youtube:" + raw.substring(8).trim(), raw);
+        // Settings search: open Settings, type into its search field.
+        m = java.util.regex.Pattern.compile(
+            "^(?:search(?: in)? settings for|find) (.+?)"
+            + "(?: in settings)?$").matcher(l);
+        if (m.matches() && (l.contains("settings")))
+            return new Step(Kind.FAST, "settingssearch:"
+                    + raw.substring(raw.toLowerCase(Locale.ROOT)
+                            .indexOf(m.group(1)),
+                            raw.toLowerCase(Locale.ROOT)
+                            .indexOf(m.group(1)) + m.group(1).length())
+                            .trim(), raw);
+        // Web search intent (browser/search app shows results; the
+        // agent itself sends nothing). Explicit "google X" only,
+        // plus weather/define/translate questions with no offline
+        // answer — reported honestly as a web search.
+        m = java.util.regex.Pattern.compile(
+            "^(?:google|look up|search(?: for)?) (.+?)"
+            + "(?: on google)?$").matcher(l);
+        if (m.matches() && (l.startsWith("google")
+                || l.startsWith("look up") || l.endsWith("on google")))
+            return new Step(Kind.FAST, "websearch:"
+                    + raw.substring(raw.toLowerCase(Locale.ROOT)
+                            .indexOf(m.group(1)),
+                            raw.toLowerCase(Locale.ROOT)
+                            .indexOf(m.group(1)) + m.group(1).length())
+                            .trim(), raw);
+        if (l.matches("^(?:what(?:'s| is)? (?:the )?weather.*"
+                + "|weather(?: today| tomorrow)?"
+                + "|define .+|what does .+ mean"
+                + "|translate .+|how do you say .+ in .+)$"))
+            return new Step(Kind.FAST, "websearch:" + raw.trim(), raw);
+        // Shade / lock / split-screen global actions.
+        if (l.matches("^(?:open |pull down |show )?"
+                + "(?:the )?notifications$"))
+            return new Step(Kind.FAST, "shade:notifications", raw);
+        if (l.matches("^(?:open )?(?:quick settings|notification shade)$"))
+            return new Step(Kind.FAST, "shade:quick", raw);
+        if (l.matches("^(?:lock (?:the )?(?:phone|screen)"
+                + "|turn off (?:the )?screen)$"))
+            return new Step(Kind.FAST, "lock:", raw);
+        if (l.equals("split screen") || l.equals("split-screen"))
+            return new Step(Kind.FAST, "splitscreen:", raw);
+        if (l.matches("^(?:refresh|reload)(?: (?:the )?page)?$"))
+            return new Step(Kind.FAST, "refresh:", raw);
+        // Camera capture intents (user presses the shutter).
+        if (l.matches("^(?:take|snap) (?:a )?photo$"))
+            return new Step(Kind.FAST, "photocapture:", raw);
+        if (l.matches("^(?:record|shoot|take) (?:a )?video$"))
+            return new Step(Kind.FAST, "videocapture:", raw);
+        if (l.matches("^(?:start|begin) recording$"))
+            return new Step(Kind.OPEN_APP, "voice recorder", raw);
+        // Long-press / double-tap a labelled control.
+        m = java.util.regex.Pattern.compile(
+            "^(?:long press|long-press|press and hold) (.+)$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST, "longpress:"
+                + cleanTapTarget(raw.substring(
+                        raw.length() - m.group(1).length())), raw);
+        m = java.util.regex.Pattern.compile(
+            "^double (?:tap|click) (.+)$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST, "doubletap:"
+                + cleanTapTarget(raw.substring(
+                        raw.length() - m.group(1).length())), raw);
+        // Brightness: Android needs a special grant to set it
+        // directly, so open the exact Display panel (honest).
+        if (l.matches("^(?:increase|decrease|raise|lower|turn up"
+                + "|turn down|brightness up|brightness down)"
+                + "(?: the)? brightness$|^brightness (?:up|down)$"))
+            return new Step(Kind.FAST, "settings:display", raw);
         // Media keys + screenshot (device intents).
         if (l.matches("^(play|resume)( music| song| media| playback)?$"))
             return new Step(Kind.FAST, "media:play", raw);
         if (l.matches("^pause( music| song| media| playback)?$"))
             return new Step(Kind.FAST, "media:pause", raw);
-        if (l.matches("^next (song|track)$"))
+        if (l.matches("^(?:next|skip) (song|track)$"))
             return new Step(Kind.FAST, "media:next", raw);
         if (l.matches("^(previous|last) (song|track)$"))
             return new Step(Kind.FAST, "media:prev", raw);
-        if (l.matches("^take (a )?screenshot$"))
+        if (l.matches("^(?:take (a )?)?screenshot$"))
             return new Step(Kind.FAST, "screenshot:", raw);
         // In-app search: tap the app's own search field, type query.
         m = java.util.regex.Pattern.compile(
@@ -572,8 +730,82 @@ public final class CommandParser {
 
     static String settingsKey(String name) {
         String k = name.replace("-", "").replace(" ", "");
-        if (k.equals("brightness")) return "display";
+        if (k.equals("brightness") || k.equals("darkmode")) return "display";
         if (k.equals("volume")) return "sound";
+        if (k.equals("gps")) return "location";
         return k;
+    }
+
+    /** Known settings toggle -> settings key, else null. */
+    static String toggleKey(String name) {
+        String n = name.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[.!?]+$", "").trim();
+        switch (n) {
+            case "wifi": case "wi-fi": case "bluetooth": case "nfc":
+            case "airplane mode": case "hotspot": case "mobile data":
+            case "location": case "gps": case "do not disturb":
+            case "dark mode":
+                return settingsKey(n);
+            default: return null;
+        }
+    }
+
+    static int clampPercent(int v) {
+        return Math.max(0, Math.min(100, v));
+    }
+
+    static String cleanTapTarget(String t) {
+        String r = t.trim();
+        if (r.toLowerCase(Locale.ROOT).startsWith("the "))
+            r = r.substring(4).trim();
+        if (r.toLowerCase(Locale.ROOT).endsWith(" button"))
+            r = r.substring(0, r.length() - 7).trim();
+        return r;
+    }
+
+    /** Timer length in seconds from "timer 90 seconds" / "set a
+     *  timer for 1 hour 30 minutes" / "timer 5" (minutes). The old
+     *  first-number-minutes reading turned 90 seconds into 90 min.
+     *  Returns -1 when no number is present. Pure. */
+    public static int timerSeconds(String l) {
+        if (l == null) return -1;
+        long total = 0; boolean any = false;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+            "(\\d+)\\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)")
+            .matcher(l);
+        while (m.find()) {
+            long n = Long.parseLong(m.group(1));
+            String u = m.group(2);
+            total += u.startsWith("h") ? n * 3600
+                    : u.startsWith("s") ? n : n * 60;
+            any = true;
+        }
+        if (!any) {
+            java.util.regex.Matcher bare = java.util.regex.Pattern
+                    .compile("(\\d+)").matcher(l);
+            if (!bare.find()) return -1;
+            total = Long.parseLong(bare.group(1)) * 60L;
+        }
+        return (int) Math.max(1, Math.min(total, 24L * 3600));
+    }
+
+    /** Alarm {hour24, minute} from "alarm at 7:30 pm" / "wake me at
+     *  7" / "set alarm for 19:45". Old code dropped minutes and
+     *  am/pm entirely. Returns null when no time is present. Pure. */
+    public static int[] alarmHourMinute(String l) {
+        if (l == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+            "(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?").matcher(l);
+        while (m.find()) {
+            int h = Integer.parseInt(m.group(1));
+            int min = m.group(2) == null ? 0
+                    : Integer.parseInt(m.group(2));
+            if (h > 23 || min > 59) continue;
+            String ap = m.group(3);
+            if ("pm".equals(ap) && h < 12) h += 12;
+            if ("am".equals(ap) && h == 12) h = 0;
+            return new int[]{h, min};
+        }
+        return null;
     }
 }

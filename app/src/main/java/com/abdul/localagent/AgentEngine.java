@@ -562,9 +562,32 @@ public final class AgentEngine {
                 }
                 return a11y.clickNode(n) ? "Tapped '" + n.label() + "'." : "Tap failed.";
             }
-            case SCROLL: case SWIPE:
-                return needA11y(a11y) != null ? needA11y(a11y)
-                    : a11y.swipe(step.arg) ? "Scrolled " + step.arg + "." : "Scroll failed.";
+            case SCROLL: case SWIPE: {
+                if (needA11y(a11y) != null) return needA11y(a11y);
+                if (step.arg.equals("top") || step.arg.equals("bottom")) {
+                    // Scroll until the screen stops changing (max 10
+                    // swipes, Stop-aware) instead of one blind swipe
+                    // in the wrong direction.
+                    String dir = step.arg.equals("top") ? "up" : "down";
+                    int done = 0;
+                    String prev = a11y.screenHash();
+                    for (int i = 0; i < 10; i++) {
+                        if (cancelled()) return "Stopped.";
+                        if (!a11y.swipe(dir)) break;
+                        done++;
+                        Thread.sleep(450);
+                        String h = a11y.screenHash();
+                        if (h.equals(prev)) break;
+                        prev = h;
+                    }
+                    return done == 0 ? "Scroll failed."
+                            : "Scrolled to the " + step.arg
+                              + " (" + done + " swipe"
+                              + (done == 1 ? "" : "s") + ").";
+                }
+                return a11y.swipe(step.arg)
+                        ? "Scrolled " + step.arg + "." : "Scroll failed.";
+            }
             case TYPE_TEXT: {
                 if (needA11y(a11y) != null) return needA11y(a11y);
                 if (Safety.isOwnPackage(a11y.currentPackage)) {
@@ -733,11 +756,28 @@ public final class AgentEngine {
             case FLASHLIGHT: return flashlight(step.arg.equals("on"));
             case VOLUME: {
                 AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-                int dir = step.arg.equals("down") ? AudioManager.ADJUST_LOWER
-                        : step.arg.equals("mute") ? AudioManager.ADJUST_MUTE
-                        : AudioManager.ADJUST_RAISE;
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
-                return "Volume " + step.arg + ".";
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                if (step.arg.startsWith("level:")) {
+                    int pct = CommandParser.clampPercent(Integer.parseInt(
+                            step.arg.substring(6)));
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                            Math.round(max * pct / 100f), 0);
+                } else {
+                    int dir = step.arg.equals("down")
+                            ? AudioManager.ADJUST_LOWER
+                            : step.arg.equals("mute")
+                            ? AudioManager.ADJUST_MUTE
+                            : step.arg.equals("unmute")
+                            ? AudioManager.ADJUST_UNMUTE
+                            : AudioManager.ADJUST_RAISE;
+                    am.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC, dir, 0);
+                }
+                int now = max == 0 ? 0 : Math.round(100f
+                        * am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        / max);
+                return step.arg.equals("mute") ? "Muted."
+                        : "Volume " + now + "%.";
             }
             case BATTERY: {
                 BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
@@ -745,26 +785,40 @@ public final class AgentEngine {
                 return "Battery " + pct + "%.";
             }
             case TIME:
+                if ("date".equals(step.arg))
+                    return "Today is " + java.text.DateFormat
+                            .getDateInstance(java.text.DateFormat.FULL)
+                            .format(new java.util.Date()) + ".";
                 return "Time is " + java.text.DateFormat.getTimeInstance(
                         java.text.DateFormat.SHORT).format(new java.util.Date()) + ".";
             case TIMER: {
-                int mins = firstNumber(step.arg, 5);
+                int secs = CommandParser.timerSeconds(step.arg);
+                if (secs < 0) secs = 5 * 60;
                 Intent i = new Intent(AlarmClock.ACTION_SET_TIMER)
-                        .putExtra(AlarmClock.EXTRA_LENGTH, mins * 60)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, secs)
                         .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(i);
-                return "Timer set for " + mins + " min (confirm in Clock app).";
+                return "Timer set for " + (secs >= 3600
+                        ? (secs / 3600) + "h " + ((secs % 3600) / 60) + "m"
+                        : secs >= 60 ? (secs / 60) + " min"
+                        + (secs % 60 == 0 ? "" : " " + (secs % 60) + "s")
+                        : secs + "s")
+                        + " (confirm in Clock app).";
             }
             case ALARM: {
-                int hour = firstNumber(step.arg, 7);
+                int[] hm = CommandParser.alarmHourMinute(step.arg);
+                int hour = hm == null ? 7 : hm[0];
+                int minute = hm == null ? 0 : hm[1];
                 Intent i = new Intent(AlarmClock.ACTION_SET_ALARM)
-                        .putExtra(AlarmClock.EXTRA_HOUR, hour % 24)
-                        .putExtra(AlarmClock.EXTRA_MINUTES, 0)
+                        .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, minute)
                         .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(i);
-                return "Alarm prepared for " + (hour % 24) + ":00 (confirm in Clock app).";
+                return "Alarm prepared for " + hour + ":"
+                        + (minute < 10 ? "0" : "") + minute
+                        + " (confirm in Clock app).";
             }
             case TOOL: {
                 // Built-in offline tool: computed by audited code, logged
@@ -1038,6 +1092,132 @@ public final class AgentEngine {
                             + payload + ". Nothing was sent — "
                             + "tell me what to write, or type it."
                           : "Found the chat but the tap failed.";
+            }
+            case "websearch": {
+                // Browser/search app shows the results; Local Agent
+                // itself makes no network request.
+                Intent i = new Intent(Intent.ACTION_WEB_SEARCH)
+                        .putExtra(android.app.SearchManager.QUERY, payload)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    ctx.startActivity(i);
+                    return "Web search: " + payload + ".";
+                } catch (Exception e) {
+                    return "NEEDS_MODEL";
+                }
+            }
+            case "shade": {
+                if (needA11y(a11y) != null) return needA11y(a11y);
+                boolean ok = a11y.global(payload.equals("quick")
+                        ? AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                        : AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+                return ok ? (payload.equals("quick")
+                        ? "Quick settings opened."
+                        : "Notifications opened.")
+                        : "Couldn't open that panel.";
+            }
+            case "lock": {
+                if (needA11y(a11y) != null) return needA11y(a11y);
+                return a11y.global(
+                        AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+                        ? "Locking the phone." : "Couldn't lock.";
+            }
+            case "splitscreen": {
+                if (needA11y(a11y) != null) return needA11y(a11y);
+                return a11y.global(AccessibilityService
+                        .GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                        ? "Split screen toggled."
+                        : "Split screen isn't available here.";
+            }
+            case "refresh": {
+                if (needA11y(a11y) != null) return needA11y(a11y);
+                // Pull-to-refresh gesture (finger moves down).
+                return a11y.swipe("up")
+                        ? "Pull-to-refresh sent."
+                        : "Refresh gesture failed.";
+            }
+            case "photocapture": case "videocapture": {
+                Intent i = new Intent(type.equals("photocapture")
+                        ? android.provider.MediaStore.ACTION_IMAGE_CAPTURE
+                        : android.provider.MediaStore.ACTION_VIDEO_CAPTURE)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    ctx.startActivity(i);
+                    return "Camera ready — you press "
+                            + (type.equals("photocapture")
+                               ? "the shutter." : "record.");
+                } catch (Exception e) {
+                    return "NEEDS_MODEL";
+                }
+            }
+            case "longpress": case "doubletap": {
+                if (needA11y(a11y) != null) return needA11y(a11y);
+                AgentAccessibilityService.Node n =
+                        a11y.findByText(payload);
+                if (n == null)
+                    return "I can't see \u201c" + payload
+                            + "\u201d on this screen.";
+                String why = Safety.sensitiveReason(n.pkg);
+                if (why == null)
+                    why = Safety.sensitiveLabelReason(n.label());
+                if (why != null) {
+                    s.flag("Refused " + type + " on '" + n.label()
+                            + "': " + why + ".");
+                    return "REFUSED: won't press '" + n.label()
+                            + "' \u2014 " + why + ".";
+                }
+                if (Safety.verdictFor("tap " + n.label(), n.pkg)
+                        == Safety.Verdict.CONFIRM) {
+                    s.flag("BLOCKED " + type + " on gated-labelled '"
+                            + n.label() + "'.");
+                    return "REFUSED: '" + n.label()
+                            + "' is a risky control; nothing pressed.";
+                }
+                boolean ok;
+                if (type.equals("longpress")) {
+                    ok = a11y.longTap(n.bounds.centerX(),
+                            n.bounds.centerY());
+                } else {
+                    ok = a11y.tap(n.bounds.centerX(),
+                            n.bounds.centerY());
+                    Thread.sleep(180);
+                    ok = a11y.tap(n.bounds.centerX(),
+                            n.bounds.centerY()) && ok;
+                }
+                return ok ? (type.equals("longpress")
+                        ? "Long-pressed '" : "Double-tapped '")
+                        + n.label() + "'."
+                        : "Press failed.";
+            }
+            case "settingssearch": {
+                try {
+                    ctx.startActivity(new Intent(
+                            Settings.ACTION_SETTINGS).addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception e) {
+                    return "NEEDS_MODEL";
+                }
+                if (needA11y(a11y) != null)
+                    return "Settings opened \u2014 search for \u201c"
+                            + payload + "\u201d at the top.";
+                a11y.waitForIdle(2500);
+                AgentAccessibilityService.Node n = null;
+                for (String label : new String[]{"Search settings",
+                        "Search", "\u0628\u062d\u062b"}) {
+                    n = a11y.findByText(label);
+                    if (n != null) break;
+                }
+                if (n != null) {
+                    a11y.clickNode(n);
+                    a11y.waitForIdle(1200);
+                    if ("typed".equals(a11y.typeIntoFocused(payload))) {
+                        a11y.waitForIdle(1500);
+                        return "Settings search: " + payload + ".";
+                    }
+                }
+                return "Settings opened \u2014 I couldn't find its "
+                        + "search field; search for \u201c" + payload
+                        + "\u201d at the top.";
             }
             default:
                 return "NEEDS_MODEL";
