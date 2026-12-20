@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deliberately minimal: window-state events (current package) plus
+     click/long-click/text-changed/scrolled event TYPES for user-takeover
+     detection only (PaceLogic: type+package+timestamp examined, event
+     text/content is never read, stored or logged; ignored unless a task
+     is running). No interactive-windows/view-id flags, no notification
+     events (notification content is never read). Window content +
+     gestures only.
+     canTakeScreenshot=true for the LOCAL vision model only: AgentEngine
+     refuses to screenshot sensitive (banking/payment/password/OTP) apps or
+     screens with password fields; frames stay in RAM, never stored/logged. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeViewClicked|typeViewLongClicked|typeViewTextChanged|typeViewScrolled"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+    android:notificationTimeout="100"
+    android:description="@string/accessibility_desc" />

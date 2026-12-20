@@ -1,0 +1,45 @@
+# Build outputs
+/build/
+*.apk
+*.aab
+*.idsig
+*.dex
+*.class
+
+# Native build trees + vendored upstream (fetched/pinned separately, see README)
+native/build-*/
+native/llama.cpp/
+toolchain/ndk-extract/
+toolchain/clang-resource/
+toolchain/*.bin
+toolchain/*.log
+
+# Prebuilt native libraries (rebuilt/fetched, never committed)
+app/src/main/jniLibs/**/*.so
+
+# Models and downloads (large; one-tap in-app download, hash-verified)
+*.gguf
+*.onnx
+*.bin
+models/
+
+# Signing keys / secrets — never commit
+*.keystore
+*.jks
+*.pem
+*.key
+.env
+.env.*
+credentials*
+*secret*
+
+# Local scratch, logs, editor/OS
+.scratch/
+*.log
+.idea/
+.vscode/
+.DS_Store
+local.properties
+
+# Compile-time jars fetched pinned by fetch-deps.sh
+app/libs/*.jar

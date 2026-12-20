@@ -1,0 +1,18 @@
+{
+  "format": "local-agent-toolpack",
+  "version": 1,
+  "id": "example-units",
+  "name": "Example units + constants",
+  "author": "Local Agent",
+  "description": "Example data-only pack: historical units, a constant, a fact.",
+  "units": [
+    {"name": "farsakh", "aliases": ["farsakhs"], "dimension": "length", "toBase": 6240},
+    {"name": "mithqal", "aliases": [], "dimension": "mass", "toBase": 0.00425}
+  ],
+  "constants": [
+    {"name": "vat rate", "value": 0.15, "unit": "fraction", "note": "Saudi VAT standard rate"}
+  ],
+  "facts": [
+    {"question": "how many days in a lunar year", "answer": "About 354 days."}
+  ]
+}

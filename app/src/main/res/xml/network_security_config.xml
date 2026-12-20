@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext (HTTP) is forbidden everywhere. The app's only network
+     use is user-tapped HTTPS model downloads from allow-listed
+     HuggingFace hosts, enforced in DownloadPolicy/ModelDownloader.
+     Android cannot restrict domains at OS level; see Security tab. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

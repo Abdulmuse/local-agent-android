@@ -1,0 +1,15 @@
+Local Agent
+Copyright 2026 The Local Agent contributors
+
+Third-party components (not vendored in this repository; fetched or
+downloaded separately, each under its own license):
+- llama.cpp / ggml / libmtmd — MIT License (ggml-org/llama.cpp)
+- sherpa-onnx — Apache License 2.0 (k2-fsa/sherpa-onnx)
+- ONNX Runtime — MIT License (microsoft/onnxruntime)
+- Kotlin standard library — Apache License 2.0 (JetBrains)
+- Whisper model weights — MIT License (OpenAI); sherpa-onnx int8 export
+- Optional GUI/vision model weights are downloaded in-app from their
+  publishers and remain under their own licenses; see the in-app
+  model catalog for per-model license and provenance notes. Some
+  catalog entries are license-gated or benchmark-contaminated and are
+  marked not-installable in the app.

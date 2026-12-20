@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Local Agent</string>
+    <string name="accessibility_desc">Lets Local Agent read the screen structure and tap/type for you, fully offline. It has no internet permission and never sends screen content anywhere. Also shows an optional floating command bubble over other apps (auto-hidden in banking/password apps; toggle in Setup).</string>
+    <string name="widget_desc">Open Local Agent or start an offline voice command from your home screen.</string>
+    <string name="shortcut_agent">Agent</string>
+    <string name="shortcut_agent_long">Open Local Agent command tab</string>
+    <string name="shortcut_voice">Voice</string>
+    <string name="shortcut_voice_long">Offline voice command</string>
+</resources>
