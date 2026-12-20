@@ -723,6 +723,10 @@ public class LogicTests {
                 UiLogic.nextStatus("Working…",
                         "Nothing was running. Ready. Give me a command.")
                         .equals("Nothing was running. Ready."));
+        check("diagLine ok", UiLogic.diagLine(true,"Accessibility","ON").contains("Accessibility: ON"));
+        check("worksWithoutAccessibility open", UiLogic.worksWithoutAccessibility("open Camera"));
+        check("worksWithoutAccessibility flashlight", UiLogic.worksWithoutAccessibility("flashlight on"));
+        check("scroll needs accessibility", !UiLogic.worksWithoutAccessibility("scroll down"));
 
 
         // ---- Encrypted notes + reminders (pure logic) ----
