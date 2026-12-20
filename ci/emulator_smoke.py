@@ -125,10 +125,93 @@ def all_text(xml):
                        (n.get("content-desc") or ""))
                       for n in nodes(xml))
 
+_dims = None
+def screen_dims():
+    """Physical display size via wm size (cached); fallback Pixel 6."""
+    global _dims
+    if _dims:
+        return _dims
+    m = re.search(r"(\d+)x(\d+)", sh("wm size"))
+    _dims = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+    return _dims
+
+def swipe_mid(down=True):
+    """Short scroll gesture confined to the middle of the screen.
+
+    Run #37: long swipes (1700->800 / 800->1700, and 1800->700 in
+    type_command) opened the notification shade, after which every
+    tap landed on the shade and the run cascaded. A swipe that
+    starts near the top edge and travels down is exactly the
+    shade-open gesture, so NEVER start above 35% of the height
+    (down-scroll starts at 62%, up-scroll at 38%) and keep travel
+    short (~24% of height). Callers loop if more scroll is needed.
+    """
+    w, h = screen_dims()
+    x = w // 2
+    y_lo, y_hi = int(h * 0.38), int(h * 0.62)
+    y1, y2 = (y_hi, y_lo) if down else (y_lo, y_hi)
+    sh(f"input swipe {x} {y1} {x} {y2} 250")
+    time.sleep(0.9)
+
+SHADE_MARKERS = ("no notifications", "clear all",
+                 "notification shade", "quick settings")
+def shade_open(xml=None):
+    """Notification shade expanded? Probe statusbar state first,
+    fall back to shade-only hierarchy markers from SystemUI."""
+    info = sh("dumpsys statusbar")
+    for pat in (r"mPanelExpanded=(true|false)",
+                r"panelExpanded=(true|false)",
+                r"mExpanded=(true|false)",
+                r"expandedHeight=(\d+)"):
+        m = re.search(pat, info)
+        if m:
+            v = m.group(1)
+            return v == "true" or (v.isdigit() and int(v) > 0)
+    if xml:
+        for node in nodes(xml):
+            if node.get("package") == "com.android.systemui":
+                t = ((node.get("text") or "") + " " +
+                     (node.get("content-desc") or "")).lower()
+                b = bounds_of(node)
+                # Shade content occupies most of the display; the
+                # collapsed status bar is a thin strip at the top.
+                if b and b[3] - b[1] > screen_dims()[1] // 2 and \
+                        any(k in t for k in SHADE_MARKERS):
+                    return True
+    return False
+
+def ensure_no_shade(tag):
+    """Close the notification shade if open; return fresh dump.
+
+    Checked before taps/scrolls so a shade opened by an earlier
+    gesture cannot swallow the rest of the run (run #37 cascade).
+    BACK collapses the shade; a short mid-screen up-swipe is the
+    fallback. Never swipe from the top edge here."""
+    xml = dump(tag)
+    for attempt in range(3):
+        if not shade_open(xml):
+            return xml
+        print(f"  notification shade open at {tag} "
+              f"(attempt {attempt}); closing with BACK")
+        sh("input keyevent 4")  # BACK collapses shade
+        time.sleep(0.8)
+        xml = dump(f"{tag}-shade{attempt}")
+        if shade_open(xml):
+            swipe_mid(down=True)  # content-up closes shade too
+            xml = dump(f"{tag}-shade{attempt}b")
+    if shade_open(xml):
+        print(f"  WARNING shade still open at {tag}")
+    return xml
+
 def tap(node):
     m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not m:
         return False
+    if shade_open():
+        print("  shade open before tap; closing first")
+        sh("input keyevent 4"); time.sleep(0.8)
+        if shade_open():
+            return False  # bounds are stale under the shade
     x1, y1, x2, y2 = map(int, m.groups())
     sh(f"input tap {(x1+x2)//2} {(y1+y2)//2}")
     time.sleep(1.2)
@@ -155,10 +238,10 @@ def check(name, cond, detail=""):
         failures.append(name)
 
 def type_command(text):
-    xml = dump("before-type")
+    xml = ensure_no_shade("before-type")
     field = find_exact(xml, "Command input")
     if field is not None and not visible(xml,field):
-        sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+        swipe_mid(down=True)
         xml=dump("before-type-scrolled"); field=find_exact(xml,"Command input")
     print("  " + describe(xml, "Command input"))
     if field is None or not tap(field):
@@ -178,7 +261,7 @@ def type_command(text):
         return False
     run = find_exact(xml, "Run command")
     if run is not None and not visible(xml,run):
-        sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+        swipe_mid(down=True)
         xml=dump("typed-scrolled"); run=find_exact(xml,"Run command")
     print("  " + describe(xml, "Run command"))
     return bool(run is not None and visible(xml,run) and tap(run))
@@ -192,19 +275,34 @@ def type_command(text):
 # centre-on-screen is still required before any tap.
 def scroll_content(down=True):
     hide_keyboard()
-    if down:
-        sh("input swipe 540 1700 540 800 300")
-    else:
-        sh("input swipe 540 800 540 1700 300")
-    time.sleep(0.9)
+    if shade_open():
+        ensure_no_shade("scroll-shade")
+    swipe_mid(down=down)
+    if shade_open():
+        # Gesture still opened it (shouldn't with mid-screen
+        # bounds): recover immediately so it cannot cascade.
+        ensure_no_shade("scroll-opened-shade")
 
 def scroll_to_top(tag):
-    for _ in range(4):
+    # Shorter gestures need more reps; stop early at the top
+    # (Talk + status visible) instead of swiping blindly, which
+    # is what kept pulling the shade down in run #37.
+    xml = ensure_no_shade(tag)
+    for _ in range(6):
+        # Talk/status are in the FIXED panel (always visible);
+        # the scrollable header is the real at-top signal.
+        if visible(xml, find(xml, "What should I do")):
+            break
         scroll_content(down=False)
-    return dump(tag)
+        xml = ensure_no_shade(tag + "-up")
+    return xml
 
-def scroll_until_visible(name, tag, tries=8):
-    xml = dump(tag)
+def scroll_until_visible(name, tag, tries=14):
+    # More/Share sit below the tall Diagnosis card; short
+    # mid-screen gestures (run #37 shade fix) travel less, so
+    # allow more reps. Shade check each rep: a recovered shade
+    # must not burn the search or hide the target.
+    xml = ensure_no_shade(tag)
     for i in range(tries):
         node = find_exact(xml, name)
         if visible(xml, node):
@@ -220,14 +318,18 @@ def scroll_until_visible(name, tag, tries=8):
             scroll_content(down=True)
         else:
             scroll_content(down=(i < tries // 2))
-        xml = dump(f"{tag}-scroll{i}")
+        xml = ensure_no_shade(f"{tag}-scroll{i}")
     if not visible(xml, find_exact(xml, name)):
         print("  " + describe(xml, name))
     return xml
 
 def tap_visible(name, tag):
     hide_keyboard(); time.sleep(0.4)
+    ensure_no_shade(tag + "-preshade")
     xml = scroll_until_visible(name, tag)
+    xml = ensure_no_shade(tag + "-pretap")
+    if not visible(xml, find_exact(xml, name)):
+        xml = scroll_until_visible(name, tag + "-retry")
     node = find_exact(xml, name)
     print("  " + describe(xml, name))
     return bool(node is not None and visible(xml, node) and tap(node))
@@ -364,7 +466,7 @@ def tap_stop(tag):
     xml = dump(tag)
     stop = find_exact(xml, "Stop")
     if stop is not None and not visible(xml, stop):
-        sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+        swipe_mid(down=True)
         xml = dump(tag + "-scrolled"); stop = find_exact(xml, "Stop")
     print("  " + describe(xml, "Stop"))
     return bool(stop is not None and visible(xml, stop) and tap(stop))
@@ -473,13 +575,30 @@ def confirm_two_step(tag):
     return tap_exact("CONFIRM — execute", tag + "-step2-tap")
 
 def return_agent(tag):
+    """Section isolation: every section starts from a known state
+    — shade closed, keyboard hidden, Agent foreground, scrolled
+    to top, More-state re-detected from the hierarchy (the flag
+    alone goes stale across activity recreation / Settings trips).
+    One section's failure must not cascade into the next."""
+    global more_open
+    ensure_no_shade(tag + "-preshade")
     hide_keyboard()
     sh(f"am start -n {PKG}/.MainActivity")
     time.sleep(2)
     xml = wait_text("Talk", tag)
+    xml = ensure_no_shade(tag + "-shade")
+    if find_exact(xml, "Talk") is None:
+        sh(f"am start -n {PKG}/.MainActivity"); time.sleep(2)
+        xml = ensure_no_shade(tag + "-shade2")
     scroll_to_top(tag + "-top")
-    return dump(tag + "-agent")
+    xml = ensure_no_shade(tag + "-agent")
+    more_open = find_exact(xml, "Less") is not None
+    print(f"  return_agent {tag}: Talk visible="
+          f"{visible(xml, find_exact(xml, 'Talk'))} "
+          f"more_open={more_open} shade={shade_open(xml)}")
+    return xml
 
+return_agent("08-before-calculator")
 # Calculator: deterministic local tool, exact answer.
 check("typed calculator runs",
       type_command("calculate 6 times 7 plus 1"))
@@ -487,6 +606,7 @@ xml = scroll_until_text("43", "08-calculator"); shot("08-calculator")
 check("calculator answer is 43",
       "43" in all_text(xml), f"status={status_text(xml)!r}")
 
+return_agent("09-before-notes")
 # Notes EN, then Arabic via share intent (adb cannot type Arabic;
 # ACTION_SEND fills the draft and must NOT auto-run).
 check("typed note runs", type_command("note that ci acceptance note"))
@@ -525,6 +645,7 @@ check("list notes shows EN + AR notes",
       "ci acceptance note" in all_text(xml)
       and "اختبار عربي" in all_text(xml))
 
+return_agent("13-before-risky")
 # Risky: delete note 1 needs two-step; cancel at step 1, note survives.
 check("risky delete command runs", type_command("delete note 1"))
 xml = wait_text("Risky action", "13-risky-dialog")
@@ -544,6 +665,7 @@ check("note survives cancelled delete",
       "اختبار عربي" in all_text(xml)
       and "ci acceptance note" in all_text(xml))
 
+return_agent("16-before-models")
 # Models tab honesty on fresh install.
 check("Models tab tappable", tap_exact("Models tab", "16-models-tab"))
 xml = scroll_until_visible("Model presets \u2014 one tap", "16-models")
@@ -568,6 +690,7 @@ check("note content absent from Logs (EN + AR)",
 check("Agent tab tappable", tap_exact("Agent tab", "18-agent-tab"))
 xml = wait_text("Talk", "18-agent")
 
+return_agent("19-before-settings")
 # Open Settings via command + annotation: gated two-step, circles
 # Network, does NOT tap it (still in Settings afterwards).
 check("open Settings + annotate command runs",
@@ -588,6 +711,7 @@ check("annotation result reported (circled, not tapped)",
       "Circled" in all_text(xml) or "is at the" in all_text(xml),
       f"status={status_text(xml)!r} texts={all_text(xml)[:300]!r}")
 
+return_agent("22-before-settings-scroll")
 # Scroll inside Settings via command.
 check("open Settings + scroll command runs",
       type_command("open Settings then scroll down"))
