@@ -62,6 +62,7 @@ import java.util.Set;
 public class MainActivity extends Activity {
     private LinearLayout content;
     private LinearLayout navBar;
+    private LinearLayout commandPanel;
     private ScrollView scroll;
     private SharedPreferences prefs;
     private LogStore logs;
@@ -166,6 +167,21 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Command/Talk/Stop live in a FIXED panel above the nav bar,
+        // outside the ScrollView. Inside the scroll they could fall
+        // below the fold (status card + header + font scale + IME),
+        // which is exactly what CI run #5/#6 caught: launch screen
+        // without visible Talk/Command/Stop. Fixed panel = always
+        // visible and tappable on the Agent tab, any screen size.
+        commandPanel = new LinearLayout(this);
+        commandPanel.setOrientation(LinearLayout.VERTICAL);
+        commandPanel.setBackgroundColor(dark ? 0xFF10172B : 0xFFFFFFFF);
+        commandPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        commandPanel.setElevation(dp(12));
+        root.addView(commandPanel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -558,6 +574,7 @@ public class MainActivity extends Activity {
         final int y = keepScroll && scroll != null ? scroll.getScrollY() : 0;
         content.removeAllViews();
         buildNav();
+        buildCommandPanel();
         switch (tab) {
             case "Models": renderModels(); break;
             case "Logs": renderLogs(); break;
@@ -888,6 +905,86 @@ public class MainActivity extends Activity {
         r.setOnClickListener(v -> onToggle.run());
     }
 
+    /** Fixed Command/Talk/Stop panel above the nav bar (Agent tab
+     *  only). Rebuilt every render so Talk label / mic level stay
+     *  truthful; draft text survives via commandDraft. */
+    private void buildCommandPanel() {
+        if (commandPanel == null) return;
+        commandPanel.removeAllViews();
+        if (!"Agent".equals(tab) || speech == null) {
+            commandPanel.setVisibility(View.GONE);
+            return;
+        }
+        commandPanel.setVisibility(View.VISIBLE);
+
+        EditText input = new EditText(this);
+        input.setHint("e.g. open Camera then tap Photo");
+        input.setText(commandDraft);
+        input.setSelection(input.getText().length());
+        input.setTextSize(17);
+        input.setTextColor(cText);
+        input.setHintTextColor(cMuted);
+        input.setBackground(rounded(cSurface2, cBorder, 16));
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setMinHeight(dp(56));
+        input.setSingleLine(true);
+        input.setContentDescription("Command input");
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                commandDraft = s.toString();
+            }
+            public void afterTextChanged(Editable s) {}
+        });
+        commandPanel.addView(input, matchWrap(0));
+        inputView = input;
+
+        LinearLayout voiceRow = row(commandPanel, 8);
+        Button mic = button(voiceRow,
+                speech.isRecording() ? "Listening… tap to stop" : "🎙  Talk",
+                BTN_PRIMARY, R.drawable.ic_mic, v -> startVoice(false));
+        mic.setContentDescription("Talk");
+        mic.setMinHeight(dp(64));
+        mic.setTextSize(19);
+        micButton = mic;
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mp.rightMargin = dp(8);
+        mic.setLayoutParams(mp);
+
+        Button runBtn = button(voiceRow, "Run command", BTN_SECONDARY,
+                R.drawable.ic_play,
+                v -> runCommand(input.getText().toString()));
+        runBtn.setContentDescription("Run command");
+        runBtn.setMinHeight(dp(64));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.rightMargin = dp(8);
+        runBtn.setLayoutParams(rp);
+
+        Button stop = button(voiceRow, "Stop", BTN_DANGER, R.drawable.ic_stop,
+                v -> hardStop());
+        stop.setContentDescription("Stop");
+        stop.setMinHeight(dp(64));
+        stop.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        micLevelBar = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        micLevelBar.setMax(1000);
+        micLevelBar.setVisibility(speech.isRecording()
+                ? View.VISIBLE : View.GONE);
+        commandPanel.addView(micLevelBar, matchWrap(8));
+        micLevelText = text(commandPanel, speech.isRecording()
+                        ? "Listening… speak now, tap Talk again to stop"
+                        : "", 13, cAccent, true);
+        micLevelText.setPadding(0, dp(4), 0, 0);
+        micLevelText.setVisibility(speech.isRecording()
+                ? View.VISIBLE : View.GONE);
+    }
+
     // ---------------- Agent tab ----------------
     private void renderAgent() {
         boolean a11y = AgentAccessibilityService.instance != null;
@@ -936,79 +1033,17 @@ public class MainActivity extends Activity {
                             Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         }
 
-        // Talk-first: Command/Talk/Stop come before install cards
-        // so they are visible on launch without scrolling (fresh
-        // install included). Install cards render after Result.
-
+        // Command/Talk/Stop are in the fixed commandPanel (see
+        // buildCommandPanel), NOT here: scroll content can push
+        // them below the fold. This card is examples + voice diag.
         LinearLayout cmd = card(content);
-        text(cmd, "Command", 13, cMuted, true);
-        EditText input = new EditText(this);
-        input.setHint("e.g. open Camera then tap Photo");
-        input.setText(commandDraft);
-        input.setSelection(input.getText().length());
-        input.setTextSize(17);
-        input.setTextColor(cText);
-        input.setHintTextColor(cMuted);
-        input.setBackground(rounded(cSurface2, cBorder, 16));
-        input.setPadding(dp(16), dp(14), dp(16), dp(14));
-        input.setMinHeight(dp(60));
-        input.setContentDescription("Command input");
-        input.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-                commandDraft = s.toString();
-            }
-            public void afterTextChanged(Editable s) {}
-        });
-        cmd.addView(input, matchWrap(8));
-        inputView = input;
-
-        Button runBtn = button(cmd, "Run command", BTN_SECONDARY,
-                R.drawable.ic_play,
-                v -> runCommand(input.getText().toString()));
-        runBtn.setContentDescription("Run command");
-
-        LinearLayout voiceRow = row(cmd, 4);
-        Button mic = button(voiceRow,
-                speech.isRecording() ? "Listening… tap to stop" : "🎙  Talk",
-                BTN_PRIMARY, R.drawable.ic_mic, v -> startVoice(false));
-        mic.setContentDescription("Talk");
-        mic.setMinHeight(dp(76));
-        mic.setTextSize(19);
-        micButton = mic;
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mp.topMargin = dp(10);
-        mp.rightMargin = dp(10);
-        mic.setLayoutParams(mp);
-        Button stop = button(voiceRow, "Stop", BTN_DANGER, R.drawable.ic_stop,
-                v -> hardStop());
-        stop.setContentDescription("Stop");
-        stop.setMinHeight(dp(76));
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = dp(10);
-        stop.setLayoutParams(sp);
-
-        micLevelBar = new android.widget.ProgressBar(this, null,
-                android.R.attr.progressBarStyleHorizontal);
-        micLevelBar.setMax(1000);
-        micLevelBar.setVisibility(speech.isRecording()
-                ? View.VISIBLE : View.GONE);
-        cmd.addView(micLevelBar, matchWrap(10));
-        micLevelText = text(cmd, speech.isRecording()
-                        ? "Listening… speak now, tap Push to talk again to stop"
-                        : "", 13, cAccent, true);
-        micLevelText.setPadding(0, dp(6), 0, 0);
         boolean micGranted = checkSelfPermission(
                 Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         boolean showDiag = UiLogic.showVoiceDiag(detailed(), micGranted,
                 speech.isReady());
         if (showDiag)
-            text(cmd, voiceDiagSummary(), 12.5f, cMuted, false)
-                    .setPadding(0, dp(10), 0, 0);
+            text(cmd, voiceDiagSummary(), 12.5f, cMuted, false);
         LinearLayout voiceDiagRow = row(cmd, 2);
         voiceDiagRow.setVisibility(showDiag ? View.VISIBLE : View.GONE);
         Button testVoice = button(voiceDiagRow, "Test voice", BTN_GHOST,
@@ -1049,8 +1084,10 @@ public class MainActivity extends Activity {
             TextView c = chip(exRow, ex, cChipBg, cText, 0);
             c.setMinHeight(dp(48));
             c.setOnClickListener(v -> {
-                input.setText(ex);
-                input.setSelection(ex.length());
+                if (inputView != null) {
+                    inputView.setText(ex);
+                    inputView.setSelection(ex.length());
+                }
             });
         }
 
