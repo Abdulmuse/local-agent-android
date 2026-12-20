@@ -673,6 +673,25 @@ public class LogicTests {
         check("status stopped ready",
                 UiLogic.statusLine("Stopped. Ready. Give me a command.")
                         .equals("Stopped. Ready."));
+        // CI run #17 regression: every stopped variant maps to the
+        // exact stopped status, never generic "Ready.".
+        check("status stopped bare",
+                UiLogic.statusLine("Stopped.").equals("Stopped. Ready."));
+        check("status stopped em dash ready",
+                UiLogic.statusLine("Stopped. Ready — give me a command.")
+                        .equals("Stopped. Ready."));
+        check("status stopped colon",
+                UiLogic.statusLine("Stopped: screen not changing.")
+                        .equals("Stopped. Ready."));
+        check("status stopped while searching",
+                UiLogic.statusLine("Stopped while searching.")
+                        .equals("Stopped. Ready."));
+        check("status stopped speaking",
+                UiLogic.statusLine("Stopped speaking.")
+                        .equals("Stopped. Ready."));
+        check("status stopped embedded",
+                UiLogic.statusLine("Result: Stopped. Ready. Give me a command.")
+                        .equals("Stopped. Ready."));
         check("status nothing running ready",
                 UiLogic.statusLine(
                         "Nothing was running. Ready. Give me a command.")
