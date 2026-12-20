@@ -402,16 +402,24 @@ check("no OFFLINE READY claim on launch",
       and "Ready offline" not in all_text(xml),
       f"texts={all_text(xml)[:300]!r}")
 # Diagnosis card: scroll it into view, verify every row is honest.
-xml = scroll_until_visible("Diagnosis v0.25", "01b-diagnosis")
-check("Diagnosis v0.25 visible",
-      visible(xml, find_exact(xml, "Diagnosis v0.25")),
-      describe(xml, "Diagnosis v0.25"))
+xml = scroll_until_visible("Diagnosis v0.28", "01b-diagnosis")
+check("Diagnosis v0.28 visible",
+      visible(xml, find_exact(xml, "Diagnosis v0.28")),
+      describe(xml, "Diagnosis v0.28"))
 diag = all_text(xml)
+for _i in range(8):
+    if ("Accessibility: OFF" in diag
+            and "Voice model: not installed" in diag
+            and "Executor model: not installed" in diag):
+        break
+    swipe_gentle(down=True)
+    xml = ensure_no_shade(f"01b-diagnosis-rows{_i}")
+    diag = all_text(xml)
 check("diagnosis honest: a11y off, voice+executor not installed",
       "Accessibility: OFF" in diag
       and "Voice model: not installed" in diag
       and "Executor model: not installed" in diag,
-      f"texts={diag[:400]!r}")
+      f"texts={diag[:600]!r}")
 xml = scroll_until_visible("Share diagnostics", "01c-share")
 check("Share diagnostics visible",
       visible(xml, find_exact(xml, "Share diagnostics")),
@@ -443,7 +451,7 @@ time.sleep(2)
 sh(f"am start -n {PKG}/.MainActivity")
 time.sleep(2)
 xml = dump("02-accessibility"); shot("02-accessibility")
-xml = scroll_until_visible("Diagnosis v0.25", "02b-diagnosis")
+xml = scroll_until_visible("Diagnosis v0.28", "02b-diagnosis")
 check("accessibility service enables via adb",
       "Accessibility: ON" in all_text(xml),
       f"texts={all_text(xml)[:400]!r}")
@@ -561,7 +569,7 @@ def scroll_until_all(needles, tag, tries=8):
     Run #38: "Your notes" appeared in a dump whose note lines were
     not yet present/duplicated across nodes, so checking both
     notes against that single early dump failed spuriously."""
-    xml = dump(tag)
+    xml = scroll_to_top(tag + "-top")
     for i in range(tries):
         if all(n in all_text(xml) for n in needles):
             return xml
@@ -569,7 +577,10 @@ def scroll_until_all(needles, tag, tries=8):
         xml = dump(f"{tag}-poll{i}")
         if all(n in all_text(xml) for n in needles):
             return xml
-        hide_keyboard(); swipe_gentle(down=True)
+        hide_keyboard()
+        # Result card is at the top now; if a prior section left us
+        # scrolled past it, searching only down never recovers.
+        swipe_gentle(down=(i < tries // 2))
         xml = dump(f"{tag}-scroll{i}")
     return xml
 
