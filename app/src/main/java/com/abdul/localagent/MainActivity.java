@@ -1043,6 +1043,10 @@ public class MainActivity extends Activity {
         input.setPadding(dp(14), dp(10), dp(14), dp(10));
         input.setMinHeight(dp(56));
         input.setSingleLine(true);
+        // No Gboard autocorrect/suggestions mangling commands
+        // (run #51 trailing stray char broke exact parsers).
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setContentDescription("Command input");
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1126,7 +1130,7 @@ public class MainActivity extends Activity {
 
         // Self-diagnosis ALWAYS visible: why Poco differs.
         LinearLayout diag = card(content);
-        text(diag, "Diagnosis v0.30", 16, cText, true);
+        text(diag, "Diagnosis v0.31", 16, cText, true);
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         long voiceBytes = LocalModelEngine.modelFile(getFilesDir(),
@@ -1669,6 +1673,11 @@ public class MainActivity extends Activity {
 
     private void runCommand(String command) {
         if (command == null || command.trim().isEmpty()) return;
+        // Clear the draft once accepted: a leftover draft merges
+        // with the next typed command (run #51). The command text
+        // itself is already captured by the caller/dialog.
+        commandDraft = "";
+        if (inputView != null) inputView.setText("");
         hideKeyboard();
         // Barge-in: while a task runs, "stop" (EN/AR) hard-resets it
         // and any other real command REPLACES it immediately — the

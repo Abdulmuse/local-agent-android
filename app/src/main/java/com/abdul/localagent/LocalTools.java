@@ -40,7 +40,10 @@ public final class LocalTools {
         if (command == null) return false;
         String c = normalizeDigits(command.trim());
         if (c.isEmpty() || c.length() > MAX_INPUT) return false;
-        String l = c.toLowerCase(Locale.ROOT);
+        // Tolerate one stray trailing letter after a digit
+        // ("...plus 1g", run #51) for calculator routing only.
+        String l = c.toLowerCase(Locale.ROOT)
+                .replaceAll("([0-9])[a-z]$", "$1");
         if (l.matches("^(calculate|calc|compute|evaluate|what is|what's|how much is)\\b.*"))
             return isExpressionLike(stripCalcPrefix(l));
         if (l.matches("^(convert|conversion)\\b.*")) return true;
@@ -99,7 +102,8 @@ public final class LocalTools {
                     + "“calculate 15% of 200”, “convert 5 km to miles”.";
         if (!looksLikeTool(raw)) return null;
         String c = normalizeDigits(raw);
-        String l = c.toLowerCase(Locale.ROOT).replaceAll("[.?]+$", "").trim();
+        String l = c.toLowerCase(Locale.ROOT).replaceAll("[.?]+$", "")
+                .replaceAll("([0-9])[a-z]$", "$1").trim();
         try {
             String r;
             if ((r = percentOf(l)) != null) return r;

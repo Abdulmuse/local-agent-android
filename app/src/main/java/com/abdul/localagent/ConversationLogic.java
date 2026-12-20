@@ -290,7 +290,24 @@ public final class ConversationLogic {
                 .replaceAll("\\bu\\b", "you")
                 .replaceAll("\\bur\\b", "your")
                 .replaceAll("\\s+", " ").trim();
+        // Tolerate one stray trailing letter glued to the last
+        // word ("what model are youg", run #51 draft-merge /
+        // autocorrect artifact): identity phrases are exact-match,
+        // so also try the de-glued form. Only these fixed phrases
+        // are affected; note/command content is never rewritten.
+        String l2 = l.replaceAll("([a-z]{2})[a-z]$", "$1");
         boolean arabic = NarrationLogic.isArabic(raw);
+        // Only de-glue when the result is an exact known phrase,
+        // so a correct "who are you" is never shortened to "yo".
+        java.util.Set<String> known = new java.util.HashSet<>(
+                java.util.Arrays.asList("what model are you",
+                "which model are you", "what model is this",
+                "what ai model are you", "what model do you use",
+                "which model do you use", "what is your model",
+                "who are you", "what are you", "what is your name",
+                "what can you do", "what do you do",
+                "how can you help", "how can you help me"));
+        if (!l.equals(l2) && known.contains(l2)) l = l2;
         boolean modelQ = l.equals("what model are you")
                 || l.equals("which model are you")
                 || l.equals("what model is this")
