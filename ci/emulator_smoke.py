@@ -202,38 +202,53 @@ check("identity answer is honest about missing model",
       or find(xml, "not installed") is not None)
 
 # --- Stop clears state, next command still runs ---
-xml = dump("05-before-stop")
-stop = find_exact(xml, "Stop")
-if stop is not None and not visible(xml,stop):
-    sh("input swipe 540 1800 540 700 300"); time.sleep(1)
-    xml=dump("05-before-stop-scrolled"); stop=find_exact(xml,"Stop")
-check("Stop tappable", bool(stop is not None and visible(xml,stop) and tap(stop)),
-      describe(xml, "Stop"))
+# Hide the keyboard first: it can cover the fixed panel while the
+# Stop node's bounds still report on-screen, so the tap would land
+# on a key instead of Stop (run #10: screen stayed "Working…").
+sh("input keyevent 111"); time.sleep(1)
+
+def tap_stop(tag):
+    xml = dump(tag)
+    stop = find_exact(xml, "Stop")
+    if stop is not None and not visible(xml, stop):
+        sh("input swipe 540 1800 540 700 300"); time.sleep(1)
+        xml = dump(tag + "-scrolled"); stop = find_exact(xml, "Stop")
+    print("  " + describe(xml, "Stop"))
+    return bool(stop is not None and visible(xml, stop) and tap(stop))
+
+check("Stop tappable", tap_stop("05-before-stop"))
 time.sleep(1)
-# Poll: status text may update a beat after the tap. Accept any
-# honest idle wording the app uses ("Stopped. Ready.", "Ready",
-# "Nothing was running"), but never a stuck/in-progress state.
-READY_WORDS = ("stopped. ready", "ready", "nothing was running",
-               "stopped")
+# Poll: Stop must immediately clear any in-progress status to an
+# exact idle wording. Bare "ready"/"stopped" are NOT accepted (they
+# can match unrelated text), and "Working…" IS a stuck state here.
+READY_WORDS = ("stopped. ready", "nothing was running. ready")
 STUCK_WORDS = ("stopping current task", "finishing current task",
-               "thinking about", "working on it")
+               "thinking about", "working", "looking at the screen",
+               "planning the steps", "acting:", "acting…")
 xml = ""
+texts = ""
 ready_ok = False
-for attempt in range(6):
+for attempt in range(8):
     xml = dump("06-after-stop")
     texts = " | ".join(
         ((n.get("text") or "") + " " + (n.get("content-desc") or ""))
         for n in nodes(xml)).lower()
-    if any(w in texts for w in STUCK_WORDS):
-        ready_ok = False
-    elif any(w in texts for w in READY_WORDS):
+    if any(w in texts for w in READY_WORDS) and \
+            not any(w in texts for w in STUCK_WORDS):
         ready_ok = True
         break
+    if attempt == 2:
+        # First tap may have been covered/missed; one re-tap with
+        # fresh bounds. The app must still answer with the exact
+        # idle wording — this does not weaken the check.
+        print("  Stop not reflected yet; re-tapping Stop once")
+        sh("input keyevent 111"); time.sleep(0.5)
+        tap_stop("06-after-stop-retap")
     time.sleep(1)
 shot("06-after-stop")
 check("Stop reports ready state", ready_ok,
-      "accepts 'Stopped. Ready.'/'Ready'/'Nothing was running'; "
-      "rejects stuck/finishing/thinking states")
+      "requires 'Stopped. Ready.'/'Nothing was running. Ready.' "
+      f"and no in-progress wording; last texts={texts[:400]!r}")
 check("command after Stop runs", type_command("scroll down"))
 time.sleep(2)
 xml = dump("07-after-stop-command")
