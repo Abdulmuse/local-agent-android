@@ -81,6 +81,8 @@ public class MainActivity extends Activity {
     // Barge-in state: a command given while a task runs stops it first;
     // the new command then goes through the normal gate (runCommand).
     private final TaskState taskState = new TaskState();
+    private String lastExecCommand = "";
+    private long lastExecMs = 0;
     private final Handler taskWatchdog = new Handler(
             android.os.Looper.getMainLooper());
     private String pendingSource = "typed";
@@ -1114,6 +1116,16 @@ public class MainActivity extends Activity {
                 "whisper-small-asr").length()
                 + LocalModelEngine.mmprojFile(getFilesDir(),
                 "whisper-small-asr").length();
+        boolean voiceOkEarly = modelInstalled("whisper-small-asr");
+        // Share/Test row directly under the title: it used to sit
+        // below every Fix button, off-screen on fresh install
+        // (CI run #38 "Share diagnostics visible" failure).
+        LinearLayout diagRow = row(diag, 6);
+        button(diagRow, "Test voice", BTN_SECONDARY, R.drawable.ic_mic,
+                v -> startVoice(true));
+        button(diagRow, "Share diagnostics", BTN_GHOST, R.drawable.ic_setup,
+                v -> shareDiagnostics(a11y, micOk, voiceOkEarly,
+                        voiceBytes, active));
         text(diag, UiLogic.diagLine(a11y, "Accessibility",
                 a11y ? "ON" : "OFF — tap Fix"), 14, a11y ? cGreen : cAmber, true);
         if (!a11y) button(diag, "Fix accessibility", BTN_PRIMARY,
@@ -1141,11 +1153,6 @@ public class MainActivity extends Activity {
         String lastErr = prefs.getString("voice_last_error", "");
         text(diag, "Last error: " + (lastErr == null || lastErr.isEmpty()
                 ? "none" : lastErr), 12.5f, cMuted, false);
-        LinearLayout diagRow = row(diag, 6);
-        button(diagRow, "Test voice", BTN_SECONDARY, R.drawable.ic_mic,
-                v -> startVoice(true));
-        button(diagRow, "Share diagnostics", BTN_GHOST, R.drawable.ic_setup,
-                v -> shareDiagnostics(a11y, micOk, voiceOk, voiceBytes, active));
         button(content, showMore || detailed() ? "Less" : "More",
                 BTN_GHOST, 0, v -> { showMore = !showMore; render(true); });
         if (!showMore && !detailed()) {
@@ -1831,6 +1838,13 @@ public class MainActivity extends Activity {
     }
 
     private void exec(String command, int confirmations) {
+        // Duplicate-tap guard: an identical command re-fired within
+        // 1.5s (double tap / re-render click) must not execute twice
+        // — that duplicated saved notes in CI run #38.
+        long nowMs = System.currentTimeMillis();
+        if (command.equals(lastExecCommand) && nowMs - lastExecMs < 1500)
+            return;
+        lastExecCommand = command; lastExecMs = nowMs;
         statusSeq++; // supersedes any queued stopped-status re-assert
         setResult("Working…");
         if (!"Agent".equals(tab)) { tab = "Agent"; render(); setResult("Working…"); }

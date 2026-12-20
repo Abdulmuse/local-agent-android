@@ -649,7 +649,17 @@ public final class AgentEngine {
                     return arabicCmd ? "تم مسح التحديد."
                             : "Highlight cleared.";
                 }
-                AgentAccessibilityService.Node n = a11y.findByText(step.arg);
+                // Wait for the target screen to actually load: in a
+                // chain ("open Settings then show me where Network
+                // is") the annotate step ran ~350ms after launch,
+                // before Settings rendered, and honestly-but-wrongly
+                // reported "can't see it" (CI run #38). Poll the
+                // tree for up to ~4s before declaring a miss.
+                AgentAccessibilityService.Node n = null;
+                for (int i = 0; i < 16 && n == null; i++) {
+                    n = a11y.findByText(step.arg);
+                    if (n == null) Thread.sleep(250);
+                }
                 if (n == null) {
                     // Honest miss + nearest labelled controls, no model
                     // guessing at pixels for a teach request.
@@ -2436,6 +2446,11 @@ public final class AgentEngine {
                 ? new java.util.ArrayList<>() : appCacheLabels;
     }
 
+    private String a11yPkg() {
+        AgentAccessibilityService a = AgentAccessibilityService.instance;
+        return a == null ? "" : a.currentPackage;
+    }
+
     private String openApp(String name, LogStore.Session s,
                            List<CommandParser.Step> steps, int stepIdx) {
         PackageManager pm = ctx.getPackageManager();
@@ -2490,6 +2505,16 @@ public final class AgentEngine {
         if (launch == null) return "Couldn't launch '" + label + "'.";
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(launch);
+        // If later steps operate on this app's screen, wait until
+        // it is actually foreground (max ~3s) instead of racing it.
+        if (steps != null && stepIdx >= 0
+                && stepIdx < steps.size() - 1) {
+            for (int i = 0; i < 12; i++) {
+                if (pkg.equals(a11yPkg())) break;
+                try { Thread.sleep(250); }
+                catch (InterruptedException ignored) { break; }
+            }
+        }
         if (!s.apps.contains(pkg)) s.apps.add(pkg);
         String remainder = match.remainder == null ? "" : match.remainder.trim();
         if (!remainder.isEmpty() && steps != null && stepIdx >= 0) {
