@@ -1,5 +1,12 @@
 name: Android CI
 
+# Autonomous gate: JVM tests -> APK build -> exact-permission assert ->
+# real Android emulator (install, launch, accessibility, typed core
+# commands, screenshots). A change reaches a human tester only when
+# this is green. Emulator is x86_64: arm64 native libs do not load
+# there, so CI proves Java/UI/accessibility/deterministic paths, NOT
+# native inference, speech quality, or target-phone behaviour.
+
 on:
   push:
   pull_request:
@@ -14,54 +21,88 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
+          # Default is 'tools platform-tools'; the legacy 'tools'
+          # package was retired from the SDK repository and now
+          # fails every run in setup. We only need platform-tools
+          # here; the next step installs the rest explicitly.
           packages: 'platform-tools'
+
       - name: Install SDK packages
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+            "platform-tools" "emulator" \
+            "system-images;android-34;default;x86_64"
+
       - name: JVM logic tests
         run: bash run-tests.sh
-      - name: Build APK
+
+      - name: Build APK (rules/tree; no arm64 native libs in CI)
         run: bash build.sh
+
       - name: Assert exact permission set
         run: |
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt2"
-          "$AAPT" dump permissions build/local-agent-debug.apk | grep "uses-permission:" | sed "s/.*name='//;s/'.*//" | sort > /tmp/permissions.txt
+          "$AAPT" dump permissions build/local-agent-debug.apk \
+            | grep "uses-permission:" | sed "s/.*name='//;s/'.*//" \
+            | sort > /tmp/permissions.txt
           cat /tmp/permissions.txt
-          printf 'android.permission.ACCESS_NETWORK_STATE\nandroid.permission.INTERNET\nandroid.permission.RECORD_AUDIO\ncom.android.alarm.permission.SET_ALARM\n' > /tmp/expected.txt
+          cat > /tmp/expected.txt <<'EOF'
+          android.permission.ACCESS_NETWORK_STATE
+          android.permission.INTERNET
+          android.permission.RECORD_AUDIO
+          com.android.alarm.permission.SET_ALARM
+          EOF
           diff /tmp/expected.txt /tmp/permissions.txt
+
       - name: Network code confined to ModelDownloader
         run: |
-          hits=$(grep -rlE 'HttpURLConnection|java\.net\.Socket|OkHttp|Retrofit' app/src/main/java --include='*.java' | grep -v 'ModelDownloader.java' || true)
-          if [ -n "$hits" ]; then echo "Network code outside ModelDownloader:"; echo "$hits"; exit 1; fi
+          hits=$(grep -rlE 'HttpURLConnection|java\.net\.Socket|OkHttp|Retrofit' \
+            app/src/main/java --include='*.java' \
+            | grep -v 'ModelDownloader.java' || true)
+          if [ -n "$hits" ]; then
+            echo "Network code outside ModelDownloader:"; echo "$hits"; exit 1
+          fi
           echo "OK: only ModelDownloader touches the network"
+
+      # Without KVM access the x86_64 emulator runs in pure software
+      # emulation and never finishes booting within the boot timeout
+      # (run #4: tests+build passed, emulator boot timed out at 10m).
+      # reactivecircus/android-emulator-runner requires this udev rule
+      # on GitHub-hosted Linux runners.
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+
       - name: Emulator core smoke test (API 34, x86_64)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
+          # AOSP 'default' image: lighter/faster boot than google_apis;
+          # the app uses no Google services. Typed smoke only.
           target: default
           profile: pixel_6
-          disable-animations: true
           force-avd-creation: false
-          emulator-boot-timeout: 840
+          disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
           script: |
             adb install -r build/local-agent-debug.apk
-            python3 ci/emulator_smoke.py ci-artifacts
+            timeout 840 python3 ci/emulator_smoke.py ci-artifacts
+
       - name: Upload APK, screenshots, dumps, logcat
         if: always()
         uses: actions/upload-artifact@v4
