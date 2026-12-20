@@ -2490,6 +2490,114 @@ public class LogicTests {
         check("latency exec only", SpeechLogic.latencyLine(-1, 2500)
                 .equals("Done in 2.5s"));
         check("latency none", SpeechLogic.latencyLine(-1, -1).isEmpty());
+        // v0.33 command-success: wrong-action bugs + phrasings
+        check("scroll to top is top not down", CommandParser.parse(
+                "scroll to top").get(0).arg.equals("top"));
+        check("scroll to bottom", CommandParser.parse(
+                "scroll to the bottom").get(0).arg.equals("bottom"));
+        check("go to top", CommandParser.parse(
+                "go to top").get(0).arg.equals("top"));
+        check("page down", CommandParser.parse(
+                "page down").get(0).arg.equals("down"));
+        check("volume level percent", CommandParser.parse(
+                "set volume to 50 percent").get(0).arg.equals("level:50"));
+        check("volume level symbol clamped", CommandParser.parse(
+                "volume 150%").get(0).arg.equals("level:100"));
+        check("volume max", CommandParser.parse(
+                "volume max").get(0).arg.equals("level:100"));
+        check("mute bare", CommandParser.parse(
+                "mute").get(0).arg.equals("mute"));
+        check("unmute bare", CommandParser.parse(
+                "unmute").get(0).arg.equals("unmute"));
+        check("press back is BACK", CommandParser.parse(
+                "press back").get(0).kind == CommandParser.Kind.BACK);
+        check("home screen is HOME", CommandParser.parse(
+                "home screen").get(0).kind == CommandParser.Kind.HOME);
+        check("tap strips the/button", CommandParser.parse(
+                "click the search button").get(0).arg.equals("search"));
+        check("search on youtube no for", CommandParser.parse(
+                "search news on youtube").get(0).arg.equals("youtube:news"));
+        check("google is websearch", CommandParser.parse(
+                "google cats").get(0).arg.equals("websearch:cats"));
+        check("plain search stays in-app", CommandParser.parse(
+                "search for cats").get(0).arg.equals("search:cats"));
+        check("weather websearch", CommandParser.parse(
+                "what's the weather").get(0).arg
+                .startsWith("websearch:"));
+        check("enable bluetooth settings", CommandParser.parse(
+                "enable bluetooth").get(0).arg.equals("settings:bluetooth"));
+        check("dnd on settings", CommandParser.parse(
+                "do not disturb on").get(0).arg
+                .equals("settings:donotdisturb"));
+        check("gps on is location", CommandParser.parse(
+                "gps on").get(0).arg.equals("settings:location"));
+        check("dark mode display panel", CommandParser.parse(
+                "turn on dark mode").get(0).arg.equals("settings:display"));
+        check("brightness up display panel", CommandParser.parse(
+                "brightness up").get(0).arg.equals("settings:display"));
+        check("bare screenshot", CommandParser.parse(
+                "screenshot").get(0).arg.equals("screenshot:"));
+        check("skip song", CommandParser.parse(
+                "skip song").get(0).arg.equals("media:next"));
+        check("open notifications is shade", CommandParser.parse(
+                "open notifications").get(0).arg
+                .equals("shade:notifications"));
+        check("quick settings shade", CommandParser.parse(
+                "quick settings").get(0).arg.equals("shade:quick"));
+        check("lock phone", CommandParser.parse(
+                "lock the phone").get(0).arg.equals("lock:"));
+        check("split screen not tool", CommandParser.parse(
+                "split screen").get(0).arg.equals("splitscreen:"));
+        check("take a photo", CommandParser.parse(
+                "take a photo").get(0).arg.equals("photocapture:"));
+        check("record video", CommandParser.parse(
+                "record video").get(0).arg.equals("videocapture:"));
+        check("start recording is recorder app", CommandParser.parse(
+                "start recording").get(0).arg.equals("voice recorder"));
+        check("long press target", CommandParser.parse(
+                "long press the search button").get(0).arg
+                .equals("longpress:search"));
+        check("double tap target", CommandParser.parse(
+                "double tap photo").get(0).arg.equals("doubletap:photo"));
+        check("longpress operates screen (deny fg)", CommandParser.parse(
+                "long press search").get(0).operatesScreen());
+        check("settings search", CommandParser.parse(
+                "find nfc in settings").get(0).arg
+                .equals("settingssearch:nfc"));
+        check("go to app", CommandParser.parse(
+                "go to camera").get(0).arg.equals("camera"));
+        check("switch to app", CommandParser.parse(
+                "switch to whatsapp").get(0).arg.equals("whatsapp"));
+        check("check my email", CommandParser.parse(
+                "check my email").get(0).arg.equals("email"));
+        check("show my photos", CommandParser.parse(
+                "show my photos").get(0).arg.equals("photos"));
+        check("phone is dial", CommandParser.parse(
+                "phone 0551234567").get(0).kind
+                == CommandParser.Kind.DIAL);
+        check("wake me is alarm", CommandParser.parse(
+                "wake me at 7").get(0).kind == CommandParser.Kind.ALARM);
+        check("date question", CommandParser.parse(
+                "what's the date").get(0).arg.equals("date"));
+        check("two toggles expand", CommandParser.parse(
+                "turn off wifi and bluetooth").size() == 2
+                && CommandParser.parse("turn off wifi and bluetooth")
+                        .get(1).arg.equals("settings:bluetooth"));
+        check("timer seconds not minutes",
+                CommandParser.timerSeconds("timer 90 seconds") == 90);
+        check("timer hour+minutes", CommandParser.timerSeconds(
+                "set a timer for 1 hour 30 minutes") == 5400);
+        check("timer bare is minutes",
+                CommandParser.timerSeconds("timer 5") == 300);
+        check("alarm pm minutes", java.util.Arrays.equals(
+                CommandParser.alarmHourMinute("alarm at 7:30 pm"),
+                new int[]{19, 30}));
+        check("alarm 12am is 0", java.util.Arrays.equals(
+                CommandParser.alarmHourMinute("wake me at 12 am"),
+                new int[]{0, 0}));
+        check("alarm 24h", java.util.Arrays.equals(
+                CommandParser.alarmHourMinute("set alarm for 19:45"),
+                new int[]{19, 45}));
         check("fast paths need no confirmation",
                 ConfirmGate.requiredForCommand(
                         "message Ahmed on whatsapp", null, false) == 0
