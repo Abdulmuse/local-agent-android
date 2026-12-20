@@ -707,6 +707,38 @@ public class LogicTests {
         check("status error ready",
                 UiLogic.statusLine("Voice error: no match")
                         .equals("Ready."));
+        // Annotation finishes in the target app; returning must not
+        // overwrite the outcome with generic "Ready.".
+        check("status circled preserved",
+                UiLogic.statusLine("Circled \u201cNetwork\u201d \u2014 top "
+                        + "of the screen. I didn't tap it; say "
+                        + "\u201ctap Network\u201d to press it.")
+                        .equals("Circled \u201cNetwork\u201d \u2014 not "
+                                + "tapped. Ready."));
+        check("status circled no label safe",
+                UiLogic.statusLine("Circled it.").contains("Circled"));
+        check("status highlight cleared",
+                UiLogic.statusLine("Highlight cleared.")
+                        .equals("Highlight cleared. Ready."));
+        check("status annotate miss preserved",
+                UiLogic.statusLine("I can't see \u201cNFC\u201d on this "
+                        + "screen. Visible controls: Wi-Fi.")
+                        .equals("Can't see \u201cNFC\u201d on this "
+                                + "screen. Ready."));
+        check("status circled arabic preserved",
+                UiLogic.statusLine("\u062d\u062f\u0651\u062f\u062a "
+                        + "\u201cWi-Fi\u201d \u2014 \u0641\u064a "
+                        + "\u0627\u0644\u0623\u0639\u0644\u0649. "
+                        + "\u0645\u0627 \u0636\u063a\u0637\u062a\u0647.")
+                        .contains("Wi-Fi"));
+        check("nextStatus circled supersedes working",
+                UiLogic.nextStatus("Working\u2026",
+                        "Circled \u201cNetwork\u201d \u2014 middle of "
+                                + "the screen. I didn't tap it.")
+                        .startsWith("Circled"));
+        check("reveal circled result",
+                UiLogic.shouldRevealResult(
+                        "Circled \u201cNetwork\u201d \u2014 top."));
         // Run #20: empty result / re-render must preserve stopped
         // status until a real next command supersedes it.
         check("nextStatus empty preserves stopped",
