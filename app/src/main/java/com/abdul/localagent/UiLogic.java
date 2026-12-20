@@ -75,10 +75,17 @@ public final class UiLogic {
             return "Ready. Give me a command.";
         String r = result.trim();
         String l = r.toLowerCase(java.util.Locale.ROOT);
-        if (l.startsWith("stopped. ready")) return "Stopped. Ready.";
-        if (l.startsWith("nothing was running. ready"))
+        if (l.startsWith("nothing was running"))
             return "Nothing was running. Ready.";
-        if (l.equals("stopped.") || l.startsWith("stopped speaking"))
+        // ANY stopped result is the stopped state, never generic
+        // "Ready." (CI run #17: hierarchy texts contained
+        // "Stopped. Ready." while the status node read "Ready.").
+        // Covers "Stopped.", "Stopped. Ready — …", "Stopped: …",
+        // "Stopped while searching.", "Stopped speaking.", and a
+        // stopped-ready phrase embedded after a prefix.
+        if (l.startsWith("stopped") || l.contains("stopped. ready")
+                || l.contains("stopped — ready")
+                || l.contains("stopped - ready"))
             return "Stopped. Ready.";
         String[] working = {"working", "starting", "looking at",
                 "planning", "thinking about", "acting", "checking the",

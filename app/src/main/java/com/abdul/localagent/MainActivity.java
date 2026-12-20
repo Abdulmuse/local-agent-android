@@ -607,12 +607,18 @@ public class MainActivity extends Activity {
         // below the fold. If setResult re-renders below, the panel
         // is rebuilt from statusText.
         statusText = UiLogic.statusLine(s);
-        if (statusView != null && statusView.getParent() != null)
-            statusView.setText(statusText);
-        if (resultView != null && resultView.getParent() != null) {
+        boolean statusVisible = statusView != null
+                && statusView.getParent() != null;
+        if (statusVisible) statusView.setText(statusText);
+        if (resultView != null && resultView.getParent() != null
+                && statusVisible) {
             resultView.setText(s);
         } else if (!rendering && content != null
                 && "Agent".equals(tab)) {
+            // Also rebuild when the status view is detached/stale
+            // even if the result card is attached: otherwise the
+            // card can read "Stopped. Ready. …" while the visible
+            // status node keeps generic "Ready." (CI run #17).
             // No result card on screen yet (fresh launch: the card is
             // only built when resultText is non-empty at render time,
             // and a stale resultView can point at a detached view
@@ -954,6 +960,11 @@ public class MainActivity extends Activity {
 
         // Persistent status line: first row of the fixed panel,
         // always visible (Ready / Working… / Stopped. Ready.).
+        // Re-derive from the last result on every rebuild so the
+        // status node can never disagree with the result card
+        // (run #17: card "Stopped. Ready.", status "Ready.").
+        if (resultText != null && !resultText.trim().isEmpty())
+            statusText = UiLogic.statusLine(resultText);
         statusView = text(commandPanel, statusText, 14, cMuted, true);
         statusView.setContentDescription("Agent status");
         statusView.setSingleLine(true);
