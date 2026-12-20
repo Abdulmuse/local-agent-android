@@ -297,7 +297,18 @@ def scroll_to_top(tag):
         xml = ensure_no_shade(tag + "-up")
     return xml
 
-def scroll_until_visible(name, tag, tries=14):
+def swipe_gentle(down=True):
+    """Slow, short drag: a fast swipe flings the ScrollView far
+    past the target and the search oscillates above/below it
+    (run #38 Share diagnostics). 600ms drag, ~16% travel."""
+    w, h = screen_dims()
+    x = w // 2
+    y_lo, y_hi = int(h * 0.42), int(h * 0.58)
+    y1, y2 = (y_hi, y_lo) if down else (y_lo, y_hi)
+    sh(f"input swipe {x} {y1} {x} {y2} 600")
+    time.sleep(0.9)
+
+def scroll_until_visible(name, tag, tries=20):
     # More/Share sit below the tall Diagnosis card; short
     # mid-screen gestures (run #37 shade fix) travel less, so
     # allow more reps. Shade check each rep: a recovered shade
@@ -312,12 +323,15 @@ def scroll_until_visible(name, tag, tries=14):
         # Absent from hierarchy -> search down first, then up.
         b = bounds_of(node)
         _, h = screen_size(xml)
+        hide_keyboard()
+        if shade_open():
+            ensure_no_shade(tag + "-shade")
         if b and h and (b[1] + b[3]) // 2 < 0:
-            scroll_content(down=False)
+            swipe_gentle(down=False)
         elif b and h and (b[1] + b[3]) // 2 > h:
-            scroll_content(down=True)
+            swipe_gentle(down=True)
         else:
-            scroll_content(down=(i < tries // 2))
+            swipe_gentle(down=(i < tries // 2))
         xml = ensure_no_shade(f"{tag}-scroll{i}")
     if not visible(xml, find_exact(xml, name)):
         print("  " + describe(xml, name))
@@ -542,6 +556,23 @@ def scroll_until_text(needle, tag, tries=6):
         xml = dump(f"{tag}-scroll{i}")
     return xml
 
+def scroll_until_all(needles, tag, tries=8):
+    """Poll + gentle-scroll until EVERY needle is in the hierarchy.
+    Run #38: "Your notes" appeared in a dump whose note lines were
+    not yet present/duplicated across nodes, so checking both
+    notes against that single early dump failed spuriously."""
+    xml = dump(tag)
+    for i in range(tries):
+        if all(n in all_text(xml) for n in needles):
+            return xml
+        time.sleep(1)
+        xml = dump(f"{tag}-poll{i}")
+        if all(n in all_text(xml) for n in needles):
+            return xml
+        hide_keyboard(); swipe_gentle(down=True)
+        xml = dump(f"{tag}-scroll{i}")
+    return xml
+
 def foreground_pkg():
     out = sh("dumpsys activity activities | grep -E "
              "'topResumedActivity|mResumedActivity' | head -n 3")
@@ -640,10 +671,15 @@ check("arabic note saved", "Note saved" in all_text(xml),
 
 return_agent("12-before-list")
 check("list notes runs", type_command("list notes"))
-xml = scroll_until_text("Your notes", "12-list-notes"); shot("12-list-notes")
+xml = scroll_until_all(["Your notes", "ci acceptance note",
+                        "اختبار عربي"], "12-list-notes")
+shot("12-list-notes")
 check("list notes shows EN + AR notes",
       "ci acceptance note" in all_text(xml)
-      and "اختبار عربي" in all_text(xml))
+      and "اختبار عربي" in all_text(xml),
+      f"en_count={all_text(xml).count('ci acceptance note')} "
+      f"ar_count={all_text(xml).count('اختبار عربي')} "
+      f"status={status_text(xml)!r}")
 
 return_agent("13-before-risky")
 # Risky: delete note 1 needs two-step; cancel at step 1, note survives.
@@ -660,10 +696,13 @@ check("cancel executes nothing",
       "Cancelled — nothing was executed" in all_text(xml),
       f"status={status_text(xml)!r}")
 check("list notes after cancel runs", type_command("list notes"))
-xml = scroll_until_text("Your notes", "15-notes-survive")
+xml = scroll_until_all(["Your notes", "ci acceptance note",
+                        "اختبار عربي"], "15-notes-survive")
 check("note survives cancelled delete",
       "اختبار عربي" in all_text(xml)
-      and "ci acceptance note" in all_text(xml))
+      and "ci acceptance note" in all_text(xml),
+      f"en_count={all_text(xml).count('ci acceptance note')} "
+      f"ar_count={all_text(xml).count('اختبار عربي')}")
 
 return_agent("16-before-models")
 # Models tab honesty on fresh install.
@@ -706,10 +745,19 @@ check("annotation target visible, not tapped",
       "Network" in all_text(xml)
       and foreground_pkg() == "com.android.settings")
 xml = return_agent("21-after-annotation")
-xml = scroll_until_text("Circled", "21b-annotation-result")
+# Result card is below Diagnosis/More; poll while gentle-scrolling
+# until the annotation wording itself is in the hierarchy.
+xml = dump("21b-annotation-result")
+for i in range(10):
+    if "Circled" in all_text(xml) or "is at the" in all_text(xml):
+        break
+    time.sleep(1)
+    hide_keyboard(); swipe_gentle(down=True)
+    xml = dump(f"21b-annotation-result-{i}")
+shot("21b-annotation-result")
 check("annotation result reported (circled, not tapped)",
       "Circled" in all_text(xml) or "is at the" in all_text(xml),
-      f"status={status_text(xml)!r} texts={all_text(xml)[:300]!r}")
+      f"status={status_text(xml)!r} texts={all_text(xml)[:400]!r}")
 
 return_agent("22-before-settings-scroll")
 # Scroll inside Settings via command.
