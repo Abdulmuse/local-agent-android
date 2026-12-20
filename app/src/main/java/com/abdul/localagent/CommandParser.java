@@ -492,8 +492,16 @@ public final class CommandParser {
             // "set volume to 50 percent" used to just raise it once.
             java.util.regex.Matcher vm = java.util.regex.Pattern.compile(
                 "(\\d{1,3})\\s*(?:%|percent)").matcher(l);
-            if (vm.find() && (l.contains("set") || l.contains("to")
-                    || l.startsWith("volume")))
+            boolean level = vm.find() && (l.contains("set")
+                    || l.contains("to") || l.startsWith("volume"));
+            if (!level) {
+                // Bare level: "set volume to 50" / "volume to 30"
+                // (no %/percent) used to just raise it once.
+                vm = java.util.regex.Pattern.compile(
+                    "volume\\s+(?:to\\s+)?(\\d{1,3})\\b").matcher(l);
+                level = vm.find();
+            }
+            if (level)
                 return new Step(Kind.VOLUME,
                         "level:" + clampPercent(
                                 Integer.parseInt(vm.group(1))), raw);

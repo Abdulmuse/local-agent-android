@@ -783,6 +783,12 @@ public final class AgentEngine {
                     // level and the measured step, never fake exact.
                     int want = CommandParser.clampPercent(
                             Integer.parseInt(step.arg.substring(6)));
+                    int tol = max == 0 ? 100 : 100 / max + 1;
+                    if (Math.abs(now - want) > tol)
+                        return "I couldn't set the volume to " + want
+                                + "% — device is at " + now + "%"
+                                + " (Do Not Disturb or a fixed-volume"
+                                + " output may be blocking it).";
                     return now == want
                             ? "Volume set to " + want + "%."
                             : "Volume set to " + want + "% (device step "

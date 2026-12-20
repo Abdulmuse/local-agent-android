@@ -1233,7 +1233,7 @@ public class MainActivity extends Activity {
 
         // Self-diagnosis ALWAYS visible: why Poco differs.
         LinearLayout diag = card(content);
-        text(diag, "Diagnosis v0.33", 16, cText, true);
+        text(diag, "Diagnosis v0.34", 16, cText, true);
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         long voiceBytes = LocalModelEngine.modelFile(getFilesDir(),
@@ -1425,7 +1425,7 @@ public class MainActivity extends Activity {
      *  and the last recorded voice error. */
     private void shareDiagnostics(boolean a11y, boolean micOk,
             boolean voiceOk, long voiceBytes, String active) {
-        String txt = "Local Agent v0.33 diagnostics\n"
+        String txt = "Local Agent v0.34 diagnostics\n"
             + "Accessibility: " + (a11y ? "ON" : "OFF") + "\n"
             + "Microphone: " + (micOk ? "granted" : "not granted") + "\n"
             + "Voice model: " + (voiceOk ? "installed " : "not installed ")
