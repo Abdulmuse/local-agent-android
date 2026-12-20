@@ -99,6 +99,22 @@ public final class UiLogic {
         return "Ready.";
     }
 
+    /**
+     * Next persistent status given the current one and a new result.
+     * An empty/null result must NEVER reset a stopped (or any)
+     * status back to the generic initial line (CI run #20: status
+     * read "Ready. Give me a command." after Stop — that string is
+     * only the initial/empty status, so something repainted from
+     * an empty result or a fresh state). Stopped status persists
+     * until a real next command/result supersedes it.
+     */
+    public static String nextStatus(String current, String result) {
+        if (result == null || result.trim().isEmpty())
+            return (current == null || current.trim().isEmpty())
+                    ? "Ready. Give me a command." : current;
+        return statusLine(result);
+    }
+
     public static boolean isWarningBadge(String badge) {
         if (badge == null) return false;
         String b = badge.toLowerCase(java.util.Locale.ROOT);

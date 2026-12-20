@@ -134,6 +134,16 @@ public class MainActivity extends Activity {
             cDanger = 0xFFC62828; cAmber = 0xFFB45309; cGreen = 0xFF15803D;
             cChipBg = 0xFFE2EAF8;
         }
+        if (b != null) {
+            String rt = b.getString("resultText");
+            if (rt != null) resultText = rt;
+            String st = b.getString("statusText");
+            if (st != null && !st.trim().isEmpty()) statusText = st;
+            String cd = b.getString("commandDraft");
+            if (cd != null) commandDraft = cd;
+            String tb = b.getString("tab");
+            if (tb != null) tab = tb;
+        }
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         repairActiveModel();
         logs = new LogStore(this);
@@ -262,6 +272,18 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         render(); // refresh accessibility/model status chips
+    }
+
+    /** Stopped/result status survives activity recreation (config
+     *  change, IME resize, process restore) until the next command;
+     *  a recreated activity must not repaint the initial
+     *  "Ready. Give me a command." over "Stopped. Ready." */
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("resultText", resultText);
+        out.putString("statusText", statusText);
+        out.putString("commandDraft", commandDraft);
+        out.putString("tab", tab);
     }
 
     // ---------------- design helpers ----------------
@@ -600,13 +622,16 @@ public class MainActivity extends Activity {
     }
 
     private void setResult(String s) {
+        // Empty/null result never clears the last real result or a
+        // stopped status (run #20); only a real next command does.
+        if (s == null || s.trim().isEmpty()) return;
         resultText = s;
         // Fixed-panel status updates on EVERY result path (exec
         // Working…, progress, completion, hardStop Stopped. Ready.)
         // so the state is visible even when the result card is
         // below the fold. If setResult re-renders below, the panel
         // is rebuilt from statusText.
-        statusText = UiLogic.statusLine(s);
+        statusText = UiLogic.nextStatus(statusText, s);
         boolean statusVisible = statusView != null
                 && statusView.getParent() != null;
         if (statusVisible) statusView.setText(statusText);
