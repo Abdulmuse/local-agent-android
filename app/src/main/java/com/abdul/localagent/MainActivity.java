@@ -1126,7 +1126,7 @@ public class MainActivity extends Activity {
 
         // Self-diagnosis ALWAYS visible: why Poco differs.
         LinearLayout diag = card(content);
-        text(diag, "Diagnosis v0.29", 16, cText, true);
+        text(diag, "Diagnosis v0.30", 16, cText, true);
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         long voiceBytes = LocalModelEngine.modelFile(getFilesDir(),
@@ -1647,8 +1647,29 @@ public class MainActivity extends Activity {
         }, 15_000);
     }
 
+    /** Hide the IME ourselves on Run. The app never did, so the
+     *  keyboard stayed up over the result and any BACK meant to
+     *  dismiss it (user or CI) raced the async result render:
+     *  focus cleared by the render, IME already hiding, BACK
+     *  landed on the activity and exited to the launcher --
+     *  consistently after "list notes" (long result -> render ->
+     *  scroll-to-top). Hiding here makes IME state deterministic
+     *  before execution; no BACK is ever needed to see results. */
+    private void hideKeyboard() {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE);
+            View focus = getCurrentFocus();
+            if (imm != null && focus != null)
+                imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+            if (inputView != null) inputView.clearFocus();
+        } catch (Throwable ignored) { }
+    }
+
     private void runCommand(String command) {
         if (command == null || command.trim().isEmpty()) return;
+        hideKeyboard();
         // Barge-in: while a task runs, "stop" (EN/AR) hard-resets it
         // and any other real command REPLACES it immediately — the
         // old worker generation is cancelled and the new command
