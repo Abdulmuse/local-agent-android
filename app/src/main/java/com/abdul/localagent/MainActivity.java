@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
     private TextView resultView;
     /** Persistent status in the fixed command panel (always on
      *  screen, unlike the result card in the scroll content). */
-    private String statusText = "Ready. Give me a command.";
+    private String statusText = "Setup needed \u2014 see Diagnosis.";
     private TextView statusView;
     /** Bumped by exec() and hardStop(): a queued re-assert of the
      *  stopped status only applies if no newer command superseded it. */
@@ -568,7 +568,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         text(col, "Local Agent", 24, Color.WHITE, true);
         text(col, "Your phone, controlled locally", 13.5f, 0xD9FFFFFF, false);
-        chip(r, "OFFLINE", 0x33FFFFFF, Color.WHITE, R.drawable.ic_lock);
+        chip(r, "LOCAL", 0x33FFFFFF, Color.WHITE, R.drawable.ic_lock);
         return h;
     }
 
@@ -940,8 +940,9 @@ public class MainActivity extends Activity {
                                 : " (not set active; user can Set active)"));
                 downloadStatus = "✓ " + message + " "
                         + (m == null ? modelId : m.name)
-                        + " is ready — everything now works offline, "
-                        + "airplane mode included.";
+                        + " installed and SHA-256 verified. It runs "
+                        + "offline; other setup steps may still be "
+                        + "needed (see Diagnosis).";
                 runOnUiThread(() -> { toast(downloadStatus); render(true); });
             }
             public void onError(String message) {
@@ -1007,6 +1008,15 @@ public class MainActivity extends Activity {
         // (run #17: card "Stopped. Ready.", status "Ready.").
         if (resultText != null && !resultText.trim().isEmpty())
             statusText = UiLogic.statusLine(resultText);
+        else
+            // Fresh launch: status must reflect real setup state,
+            // never a blanket "Ready" (run #34 fake OFFLINE READY).
+            statusText = UiLogic.initialStatus(
+                    AgentAccessibilityService.instance != null,
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED,
+                    modelInstalled("whisper-small-asr"),
+                    activeExecutorId() != null);
         statusView = text(commandPanel, statusText, 14, cMuted, true);
         statusView.setContentDescription("Agent status");
         statusView.setSingleLine(true);
@@ -1172,7 +1182,7 @@ public class MainActivity extends Activity {
                           + "flashlight, tools). Install a model below "
                           + "for full screen tasks."
                         : detailed() ? LlamaEngine.shared(this).status()
-                        : "Ready · offline",
+                        : "Installed · runs offline when used",
                 13, cMuted, false);
         if (!a11y) {
             button(status, "Turn on accessibility control", BTN_SECONDARY,

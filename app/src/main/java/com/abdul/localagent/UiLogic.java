@@ -117,6 +117,23 @@ public final class UiLogic {
         return statusLine(result);
     }
 
+    /**
+     * Initial fixed-panel status. NEVER claim "Ready" while setup
+     * is incomplete (run #34: OFFLINE chip + "Ready. Give me a
+     * command." on a fresh install with no accessibility, no voice
+     * model and no executor read as fake OFFLINE READY). Only a
+     * fully set-up phone is Ready; otherwise say setup is needed
+     * and point at the always-visible Diagnosis card.
+     */
+    public static String initialStatus(boolean accessibility,
+                                       boolean microphone,
+                                       boolean voiceModel,
+                                       boolean executorModel) {
+        if (accessibility && microphone && voiceModel && executorModel)
+            return "Ready. Give me a command.";
+        return "Setup needed \u2014 see Diagnosis. Quick commands only.";
+    }
+
     /** v0.25 diagnosis row: check/cross + label + value. */
     public static String diagLine(boolean ok, String label, String value) {
         return (ok ? "\u2713 " : "\u2717 ") + label + ": " + value;
