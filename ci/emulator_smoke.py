@@ -365,8 +365,11 @@ def type_command(text):
     sh("for i in $(seq 1 120); do input keyevent 67; done")
     sh("input text " + text.replace(" ", "%s"))
     time.sleep(0.5)
-    hide_keyboard()
-    time.sleep(0.5)
+    # NO hide_keyboard()/BACK here (run #47 launcher): the fixed
+    # panel rides above the IME (adjustResize) so Run is tappable
+    # with the keyboard up, and the app hides the IME itself on
+    # Run. A BACK to dismiss the IME races the async result
+    # render and exits the activity to the launcher.
     xml = dump("typed")
     if text.lower() not in xml.lower():
         print(f"  typed text not in hierarchy for {text!r}; "
@@ -554,7 +557,8 @@ def scroll_until_all(needles, tag, tries=8):
         xml = scroll_to_top(f"{tag}-top{i}")
         if all(n in all_text(xml) for n in needles):
             return xml
-        hide_keyboard()
+        # No hide_keyboard()/BACK: app hid IME on Run; a BACK here
+        # is exactly what exited to the launcher after list-notes.
         swipe_gentle(down=True)  # finger up only
         xml = ensure_no_shade(f"{tag}-scroll{i}")
     print(f"  scroll_until_all {tag} missing="
@@ -846,6 +850,8 @@ check("list notes runs", type_command("list notes"))
 xml = scroll_until_all(["Your notes", "ci acceptance note",
                         "اختبار عربي"], "12-list-notes")
 shot("12-list-notes")
+check("app stays foreground after list notes (no launcher exit)",
+      foreground_pkg() == PKG, f"foreground={foreground_pkg()!r}")
 check("list notes shows EN + AR notes",
       "ci acceptance note" in all_text(xml)
       and "اختبار عربي" in all_text(xml),
