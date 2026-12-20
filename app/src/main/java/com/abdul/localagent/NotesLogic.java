@@ -211,9 +211,23 @@ public final class NotesLogic {
         return due.atZone(zone).toInstant().toEpochMilli();
     }
 
+    /** True for note/reminder commands in English OR Arabic. The
+     *  Arabic path translates to a canonical English arg, so log
+     *  redaction must check it too — otherwise Arabic note text
+     *  would land in the Logs tab verbatim. */
+    public static boolean isPrivateCommand(String command) {
+        if (parse(command) != null) return true;
+        CommandParser.Step ar = ArabicLogic.noteStep(command);
+        return ar != null && parse(ar.arg) != null;
+    }
+
     /** Log-safe description: action kind + text length, never content. */
     public static String redactedDescription(String command) {
         Intent in = parse(command);
+        if (in == null) {
+            CommandParser.Step ar = ArabicLogic.noteStep(command);
+            if (ar != null) in = parse(ar.arg);
+        }
         if (in == null) return "note/reminder command";
         return "Local " + in.name() + " ("
                 + in.text.length() + " chars, content not logged)";

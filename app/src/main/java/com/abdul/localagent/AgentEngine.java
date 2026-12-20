@@ -251,7 +251,7 @@ public final class AgentEngine {
             if (sttMs >= 0) s.timing("stt", sttMs);
             // Note/reminder content is private user data: the Logs tab
             // records only that a note action ran, never its text.
-            s.command = NotesLogic.parse(command) != null
+            s.command = NotesLogic.isPrivateCommand(command)
                     ? NotesLogic.redactedDescription(command)
                     : RoutineLogic.parse(command) != null
                             ? RoutineLogic.redactedDescription(command)
@@ -275,7 +275,7 @@ public final class AgentEngine {
                 catch (Throwable ignored) {}
             }
             RoutineLogic.Intent ri = RoutineLogic.parse(command);
-            s.outcome = NotesLogic.parse(command) != null
+            s.outcome = NotesLogic.isPrivateCommand(command)
                     ? "Note/reminder action completed (content not logged)."
                     : AppSearchLogic.parse(command) != null
                             ? "App search completed (app names not logged)."

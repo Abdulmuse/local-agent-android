@@ -232,6 +232,22 @@ public class MainActivity extends Activity {
     /** Tile / widget / shortcut entry points. */
     private void handleLaunchIntent(Intent i) {
         if (i == null) return;
+        // Shared text (ACTION_SEND): fill the draft for review.
+        // Never auto-run — shared text is untrusted input, exactly
+        // like screen text; the user taps Run command themselves.
+        if (Intent.ACTION_SEND.equals(i.getAction())
+                && "text/plain".equals(i.getType())) {
+            String shared = i.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null && !shared.trim().isEmpty()) {
+                String text = shared.trim();
+                if (text.length() > 1000) text = text.substring(0, 1000);
+                commandDraft = text;
+                tab = "Agent";
+                resultText = "Shared text ready — review it, then tap "
+                        + "Run command. Nothing runs automatically.";
+                i.removeExtra(Intent.EXTRA_TEXT);
+            }
+        }
         String t = i.getStringExtra("open_tab");
         if (t != null && (t.equals("Agent") || t.equals("Models")
                 || t.equals("Logs") || t.equals("Security")
