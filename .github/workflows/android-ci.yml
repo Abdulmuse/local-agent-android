@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-and-emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -57,7 +57,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           force-avd-creation: false
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: 840
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
           script: |
             adb install -r build/local-agent-debug.apk
