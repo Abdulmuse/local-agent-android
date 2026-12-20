@@ -917,6 +917,16 @@ xml = scroll_until_text("43", "08-calculator"); shot("08-calculator")
 check("calculator answer is 43",
       "43" in all_text(xml), f"status={status_text(xml)!r}")
 
+section("volume-level")
+return_agent("08b-before-volume")
+# v0.33: "set volume to 50 percent" must set the level (it used to
+# just raise once) and report the measured percentage.
+check("volume level command runs",
+      send_command("set volume to 50 percent"))
+xml = scroll_until_text("Volume 50%", "08b-volume"); shot("08b-volume")
+check("volume level reported as 50%",
+      "Volume 50%" in all_text(xml), f"status={status_text(xml)!r}")
+
 section("notes")
 return_agent("09-before-notes")
 # Notes EN, then Arabic via share intent (adb cannot type Arabic;
