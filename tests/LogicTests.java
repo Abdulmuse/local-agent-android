@@ -2535,6 +2535,12 @@ public class LogicTests {
                 "set volume to 50 percent").get(0).arg.equals("level:50"));
         check("volume level symbol clamped", CommandParser.parse(
                 "volume 150%").get(0).arg.equals("level:100"));
+        check("volume bare level", CommandParser.parse(
+                "set volume to 50").get(0).arg.equals("level:50"));
+        check("volume to bare level", CommandParser.parse(
+                "volume to 30").get(0).arg.equals("level:30"));
+        check("volume up still up", CommandParser.parse(
+                "volume up").get(0).arg.equals("up"));
         check("volume max", CommandParser.parse(
                 "volume max").get(0).arg.equals("level:100"));
         check("mute bare", CommandParser.parse(
