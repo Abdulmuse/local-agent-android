@@ -565,31 +565,36 @@ def scroll_until_text(needle, tag, tries=6):
     return xml
 
 def scroll_until_all(needles, tag, tries=8):
-    """Poll + gentle-scroll until EVERY needle is in the hierarchy.
-    Run #38: "Your notes" appeared in a dump whose note lines were
-    not yet present/duplicated across nodes, so checking both
-    notes against that single early dump failed spuriously.
+    """Wait for EVERY needle without scrolling away from it.
 
-    Run #42 regression: the v0.28 change made this scroll_to_top()
-    first and then search UP (finger-down drags) for the second
-    half. At the top of the list those downward drags pull the
-    notification shade open, after which every later tap lands on
-    the shade and the run cascades (run #41 had only 2 failures).
-    The result card renders first in v0.28, so no top/up search is
-    needed: poll in place, then gentle finger-up scrolls only
-    (content down), recovering the shade after every gesture so
-    one bad swipe cannot cascade into later sections."""
+    Run #43 (only list-notes EN+AR failed): type_command returns
+    as soon as Run is tapped, so the first dump can precede the
+    async result. The old loop then scrolled DOWN; when the
+    result card (rendered first, at the top) arrived it was
+    above the fold / out of the hierarchy, and further down
+    scrolls could never recover it. Fix: poll IN PLACE first
+    (async result + app now scrolls terminal results to top),
+    then alternate a safe scroll_to_top recovery with one
+    gentle down-scroll, checking after every step. Never drag
+    down from the top edge (run #42 shade cascade)."""
     xml = ensure_no_shade(tag)
-    for i in range(tries):
+    for i in range(10):  # in-place poll: result is async
         if all(n in all_text(xml) for n in needles):
             return xml
         time.sleep(1)
         xml = dump(f"{tag}-poll{i}")
+    for i in range(tries):
+        if all(n in all_text(xml) for n in needles):
+            return xml
+        xml = scroll_to_top(f"{tag}-top{i}")
         if all(n in all_text(xml) for n in needles):
             return xml
         hide_keyboard()
-        swipe_gentle(down=True)  # finger up only; never drag down
+        swipe_gentle(down=True)  # finger up only
         xml = ensure_no_shade(f"{tag}-scroll{i}")
+    print(f"  scroll_until_all {tag} missing="
+          f"{[n for n in needles if n not in all_text(xml)]!r} "
+          f"status={status_text(xml)!r}")
     return xml
 
 def foreground_pkg():
