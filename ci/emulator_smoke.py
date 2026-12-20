@@ -930,6 +930,14 @@ xml = scroll_until_text("Volume set to 50%", "08b-volume"); shot("08b-volume")
 check("volume level reported as 50%",
       "Volume set to 50%" in all_text(xml),
       f"status={status_text(xml)!r}")
+# Bare level (no percent word) must also set, not just raise once.
+check("bare volume level command runs",
+      send_command("set volume to 30"))
+xml = scroll_until_text("Volume set to 30%", "08c-volume-bare")
+shot("08c-volume-bare")
+check("bare volume level reported as 30%",
+      "Volume set to 30%" in all_text(xml),
+      f"status={status_text(xml)!r}")
 
 section("notes")
 return_agent("09-before-notes")
@@ -1075,6 +1083,7 @@ xml = dump("26-after-back"); shot("26-after-back")
 check("back command returns to Local Agent", got == PKG,
       f"foreground={got!r}")
 
+section("settings-home", budget=180)
 # Home via command leaves both apps (launcher foreground).
 xml = return_agent("27-before-home")
 check("open Settings + home command runs",
@@ -1086,7 +1095,8 @@ xml = dump("29-after-home"); shot("29-after-home")
 check("home command goes to launcher",
       got not in (PKG, "com.android.settings", ""),
       f"foreground={got!r}")
-xml = return_agent("30-final-agent")
+sh(f"am start -n {PKG}/.MainActivity")
+xml = wait_text("Talk", "30-final-agent")
 check("agent relaunchable after home",
       visible(xml, find_exact(xml, "Talk")))
 
