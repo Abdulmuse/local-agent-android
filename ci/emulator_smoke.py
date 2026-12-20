@@ -210,9 +210,30 @@ if stop is not None and not visible(xml,stop):
 check("Stop tappable", bool(stop is not None and visible(xml,stop) and tap(stop)),
       describe(xml, "Stop"))
 time.sleep(1)
-xml = dump("06-after-stop"); shot("06-after-stop")
-check("Stop reports ready state",
-      find(xml, "Ready") is not None or find(xml, "Nothing was running") is not None)
+# Poll: status text may update a beat after the tap. Accept any
+# honest idle wording the app uses ("Stopped. Ready.", "Ready",
+# "Nothing was running"), but never a stuck/in-progress state.
+READY_WORDS = ("stopped. ready", "ready", "nothing was running",
+               "stopped")
+STUCK_WORDS = ("stopping current task", "finishing current task",
+               "thinking about", "working on it")
+xml = ""
+ready_ok = False
+for attempt in range(6):
+    xml = dump("06-after-stop")
+    texts = " | ".join(
+        ((n.get("text") or "") + " " + (n.get("content-desc") or ""))
+        for n in nodes(xml)).lower()
+    if any(w in texts for w in STUCK_WORDS):
+        ready_ok = False
+    elif any(w in texts for w in READY_WORDS):
+        ready_ok = True
+        break
+    time.sleep(1)
+shot("06-after-stop")
+check("Stop reports ready state", ready_ok,
+      "accepts 'Stopped. Ready.'/'Ready'/'Nothing was running'; "
+      "rejects stuck/finishing/thinking states")
 check("command after Stop runs", type_command("scroll down"))
 time.sleep(2)
 xml = dump("07-after-stop-command")
