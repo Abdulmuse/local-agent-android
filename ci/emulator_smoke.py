@@ -124,6 +124,21 @@ def tap(node):
     time.sleep(1.2)
     return True
 
+def hide_keyboard():
+    """Hide IME reliably. ESC (111) does not hide Gboard in the
+    emulator, so taps at fixed-panel bounds landed on keys and
+    status never changed from initial (run #20). BACK hides the
+    IME only when it is shown; when not shown BACK would exit the
+    activity, so check dumpsys first."""
+    for _ in range(3):
+        info = sh("dumpsys input_method | grep -E 'mInputShown|mShowRequested'")
+        if "mInputShown=true" not in info:
+            return True
+        sh("input keyevent 4")  # BACK: hides IME when shown
+        time.sleep(0.8)
+    return "mInputShown=true" not in sh(
+        "dumpsys input_method | grep mInputShown")
+
 def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail else ""))
     if not cond:
@@ -144,11 +159,13 @@ def type_command(text):
         sh("input keyevent 67")  # delete existing draft
     sh("input text " + text.replace(" ", "%s"))
     time.sleep(0.5)
-    sh("input keyevent 111")  # hide keyboard (ESC)
-    time.sleep(0.8)
+    hide_keyboard()
+    time.sleep(0.5)
     xml = dump("typed")
     if text.lower() not in xml.lower():
-        print(f"  typed text not in hierarchy for {text!r}")
+        print(f"  typed text not in hierarchy for {text!r}; "
+              f"status={status_text(xml)!r}")
+        return False
     run = find_exact(xml, "Run command")
     if run is not None and not visible(xml,run):
         sh("input swipe 540 1800 540 700 300"); time.sleep(1)
@@ -214,7 +231,7 @@ check("identity answer is honest about missing model",
 # Hide the keyboard first: it can cover the fixed panel while the
 # Stop node's bounds still report on-screen, so the tap would land
 # on a key instead of Stop (run #10: screen stayed "Working…").
-sh("input keyevent 111"); time.sleep(1)
+hide_keyboard(); time.sleep(0.5)
 
 def tap_stop(tag):
     xml = dump(tag)
@@ -253,12 +270,13 @@ for attempt in range(8):
             not any(w in st for w in STUCK_WORDS):
         ready_ok = True
         break
-    if attempt == 2:
-        # First tap may have been covered/missed; one re-tap with
-        # fresh bounds. The app must still answer with the exact
-        # idle wording — this does not weaken the check.
-        print("  Stop not reflected yet; re-tapping Stop once")
-        sh("input keyevent 111"); time.sleep(0.5)
+    if attempt < 7:
+        # Tap may have been covered by the IME (run #20: status
+        # stayed at the initial line, i.e. no tap ever landed).
+        # Stop is idempotent, so re-tap with fresh bounds after
+        # hiding the keyboard; exact idle wording still required.
+        print("  Stop not reflected yet; hiding keyboard, re-tapping")
+        hide_keyboard()
         tap_stop("06-after-stop-retap")
     time.sleep(1)
 shot("06-after-stop")
