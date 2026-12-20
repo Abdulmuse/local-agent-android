@@ -227,8 +227,7 @@ def ensure_no_shade(tag):
             return xml
         print(f"  notification shade open at {tag} "
               f"(attempt {attempt}); closing with BACK")
-        sh("input keyevent 4")  # BACK collapses shade
-        time.sleep(0.8)
+        press_back_safely("shade")  # BACK collapses shade
         xml = dump(f"{tag}-shade{attempt}")
         if shade_open(xml):
             swipe_mid(down=True)  # content-up closes shade too
@@ -248,7 +247,7 @@ def tap(node):
         return False
     if shade_open():
         print("  shade open before tap; closing first")
-        sh("input keyevent 4"); time.sleep(0.8)
+        press_back_safely("shade-before-tap")
         if shade_open():
             return False  # bounds are stale under the shade
     x1, y1, x2, y2 = map(int, m.groups())
@@ -256,20 +255,94 @@ def tap(node):
     time.sleep(1.2)
     return True
 
-def hide_keyboard():
-    """Hide IME reliably. ESC (111) does not hide Gboard in the
-    emulator, so taps at fixed-panel bounds landed on keys and
-    status never changed from initial (run #20). BACK hides the
-    IME only when it is shown; when not shown BACK would exit the
-    activity, so check dumpsys first."""
-    for _ in range(3):
-        info = sh("dumpsys input_method | grep -E 'mInputShown|mShowRequested'")
-        if "mInputShown=true" not in info:
+def _crash_in_logcat():
+    log = sh("logcat -d -t 300")
+    return "FATAL EXCEPTION" in log and PKG in log
+
+def ensure_app_foreground(tag):
+    """Relaunch recovery (run #47: app ended up on the launcher
+    during list-notes, cascading). If our app is not foreground,
+    check logcat first so a real crash is recorded as a failure,
+    never masked by the relaunch; then relaunch and continue so
+    later sections still run. Returns True if app is foreground
+    (originally or after recovery)."""
+    fg = foreground_pkg()
+    if fg == PKG:
+        return True
+    print(f"  app not foreground at {tag}: foreground={fg!r}; recovering")
+    if _crash_in_logcat():
+        check(f"no app crash before relaunch at {tag}", False,
+              "FATAL EXCEPTION for " + PKG + " in logcat")
+    sh(f"am start -n {PKG}/.MainActivity")
+    for _ in range(10):
+        time.sleep(1)
+        if foreground_pkg() == PKG:
+            print(f"  relaunched at {tag}")
             return True
-        sh("input keyevent 4")  # BACK: hides IME when shown
-        time.sleep(0.8)
-    return "mInputShown=true" not in sh(
-        "dumpsys input_method | grep mInputShown")
+    print(f"  relaunch failed at {tag}: foreground={foreground_pkg()!r}")
+    return False
+
+def press_back_safely(reason):
+    """One BACK, with before/after foreground verification.
+    BACK is only safe when something (IME/shade) will consume it;
+    if it instead exits our activity to the launcher, relaunch
+    immediately and report False so callers know state changed."""
+    before = foreground_pkg()
+    sh("input keyevent 4")
+    time.sleep(0.8)
+    after = foreground_pkg()
+    if before == PKG and after != PKG:
+        print(f"  BACK ({reason}) exited app to {after!r}; relaunching")
+        ensure_app_foreground("back-exit-" + reason)
+        return False
+    return True
+
+def hide_keyboard():
+    """Hide IME without risking exiting the activity (run #47).
+
+    ESC (111) does not hide Gboard (run #20), so BACK is needed --
+    but BACK exits the activity if the IME does not consume it.
+    Race: while the IME is already hiding (focus cleared by a
+    result render / Run tap), mInputShown can still read true
+    while mShowRequested is false; a BACK then lands on the
+    activity -> launcher during list-notes. Safer rules:
+    - BACK only when mInputShown AND mShowRequested are both
+      true (IME fully shown and still wanted), and our app is
+      the foreground package the IME is serving.
+    - At most ONE BACK per call; then poll for the IME to go
+      away instead of pressing BACK again into the activity.
+    - Verify foreground afterwards; relaunch if BACK exited us.
+    If the IME is mid-hide, just wait for it -- no BACK at all."""
+    for _ in range(6):  # wait out a mid-hide IME, never BACK it
+        info = sh("dumpsys input_method | grep -E "
+                  "'mInputShown|mShowRequested|mServedView'")
+        shown = "mInputShown=true" in info
+        if not shown:
+            return True
+        if "mShowRequested=true" in info or "mShowRequested" not in info:
+            # Field absent on some images: fall back to shown-only,
+            # still single-BACK + foreground verify below.
+            break
+        time.sleep(0.5)
+    else:
+        return "mInputShown=true" not in sh(
+            "dumpsys input_method | grep mInputShown")
+    if foreground_pkg() != PKG:
+        # IME belongs to another app (e.g. Settings); a BACK here
+        # could navigate that app. Leave its keyboard alone.
+        print("  hide_keyboard: IME shown but app not foreground; "
+              "not pressing BACK")
+        return False
+    if not press_back_safely("hide-keyboard"):
+        return False
+    for _ in range(6):  # poll only; a 2nd BACK could exit the app
+        if "mInputShown=true" not in sh(
+                "dumpsys input_method | grep mInputShown"):
+            return True
+        time.sleep(0.5)
+    print("  hide_keyboard: IME still shown after one BACK; "
+          "leaving it (no further BACK)")
+    return False
 
 def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail else ""))
@@ -277,6 +350,7 @@ def check(name, cond, detail=""):
         failures.append(name)
 
 def type_command(text):
+    ensure_app_foreground("before-type-" + text[:20])
     xml = ensure_no_shade("before-type")
     field = find_exact(xml, "Command input")
     if field is not None and not visible(xml,field):
@@ -633,6 +707,13 @@ def scroll_until_all(needles, tag, tries=8):
     for i in range(10):  # in-place poll: result is async
         if all(n in all_text(xml) for n in needles):
             return xml
+        if foreground_pkg() != PKG:
+            # Run #47: launcher during list-notes. Recover so the
+            # section (and later ones) can proceed; the needles
+            # check below still decides pass/fail honestly.
+            ensure_app_foreground(tag + "-poll")
+            xml = dump(f"{tag}-recovered{i}")
+            continue
         time.sleep(1)
         xml = dump(f"{tag}-poll{i}")
     for i in range(tries):
