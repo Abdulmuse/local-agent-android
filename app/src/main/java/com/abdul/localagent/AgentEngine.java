@@ -776,8 +776,19 @@ public final class AgentEngine {
                 int now = max == 0 ? 0 : Math.round(100f
                         * am.getStreamVolume(AudioManager.STREAM_MUSIC)
                         / max);
-                return step.arg.equals("mute") ? "Muted."
-                        : "Volume " + now + "%.";
+                if (step.arg.equals("mute")) return "Muted.";
+                if (step.arg.startsWith("level:")) {
+                    // Device volume steps are coarse (e.g. 15 steps:
+                    // 50% lands on 53%). Report both the requested
+                    // level and the measured step, never fake exact.
+                    int want = CommandParser.clampPercent(
+                            Integer.parseInt(step.arg.substring(6)));
+                    return now == want
+                            ? "Volume set to " + want + "%."
+                            : "Volume set to " + want + "% (device step "
+                              + now + "%).";
+                }
+                return "Volume " + now + "%.";
             }
             case BATTERY: {
                 BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
