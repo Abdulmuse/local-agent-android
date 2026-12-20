@@ -95,6 +95,10 @@ public class MainActivity extends Activity {
     private String commandDraft = "";
     private String resultText = "";
     private TextView resultView;
+    /** Bumped by exec() and hardStop(): a queued re-assert of the
+     *  stopped status only applies if no newer command superseded it. */
+    private long statusSeq = 0;
+    private boolean rendering = false;
     private EditText inputView;
     private Button micButton;
     private android.widget.ProgressBar micLevelBar;
@@ -571,23 +575,41 @@ public class MainActivity extends Activity {
 
     private void render(boolean keepScroll) {
         if (content == null) return;
-        final int y = keepScroll && scroll != null ? scroll.getScrollY() : 0;
-        content.removeAllViews();
-        buildNav();
-        buildCommandPanel();
-        switch (tab) {
-            case "Models": renderModels(); break;
-            case "Logs": renderLogs(); break;
-            case "Security": renderSecurity(); break;
-            case "Setup": renderSetup(); break;
-            default: renderAgent();
+        rendering = true;
+        try {
+            final int y = keepScroll && scroll != null
+                    ? scroll.getScrollY() : 0;
+            content.removeAllViews();
+            buildNav();
+            buildCommandPanel();
+            switch (tab) {
+                case "Models": renderModels(); break;
+                case "Logs": renderLogs(); break;
+                case "Security": renderSecurity(); break;
+                case "Setup": renderSetup(); break;
+                default: renderAgent();
+            }
+            scroll.post(() -> scroll.scrollTo(0, y));
+        } finally {
+            rendering = false;
         }
-        scroll.post(() -> scroll.scrollTo(0, y));
     }
 
     private void setResult(String s) {
         resultText = s;
-        if (resultView != null) resultView.setText(s);
+        if (resultView != null && resultView.getParent() != null) {
+            resultView.setText(s);
+        } else if (!rendering && content != null
+                && "Agent".equals(tab)) {
+            // No result card on screen yet (fresh launch: the card is
+            // only built when resultText is non-empty at render time,
+            // and a stale resultView can point at a detached view
+            // after a re-render). Writing only the field left the
+            // visible screen stuck on the previous status ("Working…"
+            // after Stop in CI run #10). Rebuild so the new status is
+            // actually visible immediately.
+            render(true);
+        }
     }
 
 
@@ -1413,12 +1435,28 @@ public class MainActivity extends Activity {
      *  the instant it is tapped. */
     private void hardStop() {
         boolean was = taskState.forceStop();
-        AgentEngine.cancelCurrent();
-        if (tts != null) tts.stop();
-        if (speech != null) speech.cancel();
-        hideMicMeter();
-        setResult(was ? "Stopped. Ready — give me a command."
-                      : "Nothing was running. Ready — give me a command.");
+        // Status FIRST, before any cancel that could block or throw:
+        // Stop must visibly clear "Working…" to "Stopped. Ready."
+        // the instant it is tapped, even if a worker is wedged.
+        final String stopped = was
+                ? "Stopped. Ready. Give me a command."
+                : "Nothing was running. Ready. Give me a command.";
+        final long seq = ++statusSeq;
+        setResult(stopped);
+        try { AgentEngine.cancelCurrent(); } catch (Exception ignored) { }
+        try { if (tts != null) tts.stop(); } catch (Exception ignored) { }
+        try {
+            if (speech != null) speech.cancel();
+        } catch (Exception ignored) { }
+        try { hideMicMeter(); } catch (Exception ignored) { }
+        // Re-assert after already-queued UI callbacks drain: a late
+        // progress/voice-status runnable posted before the tap must
+        // not repaint "Working…" over the stopped state. A newer
+        // command bumps statusSeq and wins instead.
+        if (content != null) content.post(() -> {
+            if (seq == statusSeq && !taskState.isRunning())
+                setResult(stopped);
+        });
     }
 
     private void scheduleTaskWatchdog(long gen) {
@@ -1621,6 +1659,7 @@ public class MainActivity extends Activity {
     }
 
     private void exec(String command, int confirmations) {
+        statusSeq++; // supersedes any queued stopped-status re-assert
         setResult("Working…");
         if (!"Agent".equals(tab)) { tab = "Agent"; render(); setResult("Working…"); }
         String src = pendingSource; pendingSource = "typed";
