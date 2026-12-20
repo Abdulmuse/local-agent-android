@@ -45,6 +45,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Share text to Local Agent: fills the command box for
+                 review, NEVER auto-runs (shared text is untrusted). -->
+            <intent-filter android:label="Ask Local Agent">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
             <!-- Long-press launcher shortcuts: Agent / Voice. -->
             <meta-data
                 android:name="android.app.shortcuts"
