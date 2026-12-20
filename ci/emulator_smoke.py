@@ -568,8 +568,18 @@ def scroll_until_all(needles, tag, tries=8):
     """Poll + gentle-scroll until EVERY needle is in the hierarchy.
     Run #38: "Your notes" appeared in a dump whose note lines were
     not yet present/duplicated across nodes, so checking both
-    notes against that single early dump failed spuriously."""
-    xml = scroll_to_top(tag + "-top")
+    notes against that single early dump failed spuriously.
+
+    Run #42 regression: the v0.28 change made this scroll_to_top()
+    first and then search UP (finger-down drags) for the second
+    half. At the top of the list those downward drags pull the
+    notification shade open, after which every later tap lands on
+    the shade and the run cascades (run #41 had only 2 failures).
+    The result card renders first in v0.28, so no top/up search is
+    needed: poll in place, then gentle finger-up scrolls only
+    (content down), recovering the shade after every gesture so
+    one bad swipe cannot cascade into later sections."""
+    xml = ensure_no_shade(tag)
     for i in range(tries):
         if all(n in all_text(xml) for n in needles):
             return xml
@@ -578,10 +588,8 @@ def scroll_until_all(needles, tag, tries=8):
         if all(n in all_text(xml) for n in needles):
             return xml
         hide_keyboard()
-        # Result card is at the top now; if a prior section left us
-        # scrolled past it, searching only down never recovers.
-        swipe_gentle(down=(i < tries // 2))
-        xml = dump(f"{tag}-scroll{i}")
+        swipe_gentle(down=True)  # finger up only; never drag down
+        xml = ensure_no_shade(f"{tag}-scroll{i}")
     return xml
 
 def foreground_pkg():
