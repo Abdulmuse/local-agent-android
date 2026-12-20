@@ -327,6 +327,7 @@ def wait_pkg(pkg, tries=12):
     return got
 
 def tap_exact(name, tag):
+    hide_keyboard(); time.sleep(0.4)
     xml = dump(tag)
     node = find_exact(xml, name)
     print("  " + describe(xml, name))
@@ -365,14 +366,23 @@ check("typed note runs", type_command("note that ci acceptance note"))
 xml = wait_text("Note saved", "09-note-en")
 check("english note saved", "Note saved" in all_text(xml),
       f"status={status_text(xml)!r}")
-sh("am start -a android.intent.action.SEND -t text/plain "
-   "--es android.intent.extra.TEXT 'سجل ملاحظة اختبار عربي' "
-   f"-n {PKG}/.MainActivity")
-time.sleep(2)
+hide_keyboard()
+for attempt in range(2):
+    out = sh("am start -a android.intent.action.SEND -t text/plain "
+       "--es android.intent.extra.TEXT 'سجل ملاحظة اختبار عربي' "
+       f"-n {PKG}/.MainActivity")
+    print(f"  share am start attempt {attempt}: {out.strip()[:300]!r}")
+    xml = wait_text("Shared text ready", "10-arabic-shared", tries=8)
+    if "اختبار عربي" in all_text(xml):
+        break
+    print("  share not reflected; returning to Agent and retrying")
+    return_agent("10-arabic-retry")
+hide_keyboard(); time.sleep(0.5)
 xml = dump("10-arabic-shared"); shot("10-arabic-shared")
 check("arabic shared text fills draft, not auto-run",
       "اختبار عربي" in all_text(xml)
       and "Shared text ready" in all_text(xml)
+      and "Shared text ready" in status_text(xml)
       and "Note saved" not in status_text(xml),
       f"status={status_text(xml)!r}")
 check("arabic command runs on Run tap",
@@ -381,6 +391,7 @@ xml = wait_text("Note saved", "11-note-ar")
 check("arabic note saved", "Note saved" in all_text(xml),
       f"status={status_text(xml)!r}")
 
+return_agent("12-before-list")
 check("list notes runs", type_command("list notes"))
 xml = wait_text("Your notes", "12-list-notes"); shot("12-list-notes")
 check("list notes shows EN + AR notes",
