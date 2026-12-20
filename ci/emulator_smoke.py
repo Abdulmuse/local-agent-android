@@ -191,6 +191,9 @@ check("Command input present and visible on launch",
       describe(xml, "Command input"))
 check("Stop button present and visible on launch",
       visible(xml, find_exact(xml, "Stop")), describe(xml, "Stop"))
+check("Diagnosis v0.25 visible", find_exact(xml, "Diagnosis v0.25") is not None, str(texts(xml))[:300])
+check("More button visible", find_exact(xml, "More") is not None, "")
+check("Share diagnostics visible", find_exact(xml, "Share diagnostics") is not None, "")
 check("Agent status line present and visible on launch",
       visible(xml, find_exact(xml, "Agent status"))
       and status_text(xml).startswith("Ready."),
