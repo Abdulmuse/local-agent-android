@@ -485,6 +485,145 @@ def collapse_more(tag):
         scroll_to_top(tag + "-top")
     return ok
 
+# --- helpers used by main execution below: ALL defs must precede
+# section("launch"). foreground_pkg was defined at old line 733
+# but called earlier via ensure_app_foreground/hide_keyboard/
+# press_back_safely, raising NameError at runtime. ---
+def tap_stop(tag):
+    xml = dump(tag)
+    stop = find_exact(xml, "Stop")
+    if stop is not None and not visible(xml, stop):
+        swipe_mid(down=True)
+        xml = dump(tag + "-scrolled"); stop = find_exact(xml, "Stop")
+    print("  " + describe(xml, "Stop"))
+    return bool(stop is not None and visible(xml, stop) and tap(stop))
+
+
+# --- expanded core acceptance (run 23 green baseline) ---
+def wait_text(needle, tag, tries=12):
+    xml = ""
+    for _ in range(tries):
+        xml = dump(tag)
+        if needle.lower() in all_text(xml).lower():
+            return xml
+        time.sleep(1)
+    return xml
+
+
+def scroll_until_text(needle, tag, tries=6):
+    """Result card sits below Diagnosis+More in one-screen UI, so
+    poll while scrolling down until the text enters hierarchy."""
+    xml = wait_text(needle, tag, tries=4)
+    for i in range(tries):
+        if needle.lower() in all_text(xml).lower():
+            return xml
+        scroll_content(down=True)
+        xml = dump(f"{tag}-scroll{i}")
+    return xml
+
+
+def scroll_until_all(needles, tag, tries=8):
+    """Wait for EVERY needle without scrolling away from it.
+
+    Run #43 (only list-notes EN+AR failed): type_command returns
+    as soon as Run is tapped, so the first dump can precede the
+    async result. The old loop then scrolled DOWN; when the
+    result card (rendered first, at the top) arrived it was
+    above the fold / out of the hierarchy, and further down
+    scrolls could never recover it. Fix: poll IN PLACE first
+    (async result + app now scrolls terminal results to top),
+    then alternate a safe scroll_to_top recovery with one
+    gentle down-scroll, checking after every step. Never drag
+    down from the top edge (run #42 shade cascade)."""
+    xml = ensure_no_shade(tag)
+    for i in range(10):  # in-place poll: result is async
+        if all(n in all_text(xml) for n in needles):
+            return xml
+        if foreground_pkg() != PKG:
+            # Run #47: launcher during list-notes. Recover so the
+            # section (and later ones) can proceed; the needles
+            # check below still decides pass/fail honestly.
+            ensure_app_foreground(tag + "-poll")
+            xml = dump(f"{tag}-recovered{i}")
+            continue
+        time.sleep(1)
+        xml = dump(f"{tag}-poll{i}")
+    for i in range(tries):
+        if all(n in all_text(xml) for n in needles):
+            return xml
+        xml = scroll_to_top(f"{tag}-top{i}")
+        if all(n in all_text(xml) for n in needles):
+            return xml
+        hide_keyboard()
+        swipe_gentle(down=True)  # finger up only
+        xml = ensure_no_shade(f"{tag}-scroll{i}")
+    print(f"  scroll_until_all {tag} missing="
+          f"{[n for n in needles if n not in all_text(xml)]!r} "
+          f"status={status_text(xml)!r}")
+    return xml
+
+
+def foreground_pkg():
+    out = sh("dumpsys activity activities | grep -E "
+             "'topResumedActivity|mResumedActivity' | head -n 3")
+    m = re.search(r"([a-z][\w.]+)/[\w.$]+", out)
+    return m.group(1) if m else ""
+
+
+def wait_pkg(pkg, tries=12):
+    got = ""
+    for _ in range(tries):
+        got = foreground_pkg()
+        if got == pkg:
+            return got
+        time.sleep(1)
+    return got
+
+
+def tap_exact(name, tag):
+    return tap_visible(name, tag)
+
+
+def confirm_two_step(tag):
+    """Risky gate: step 1 -> step 2 (2s deliberate delay) -> execute."""
+    xml = wait_text("Risky action", tag + "-step1")
+    if "step 1 of 2" not in all_text(xml):
+        print(f"  no step-1 dialog; texts={all_text(xml)[:300]!r}")
+        return False
+    if not tap_exact("I understand — continue", tag + "-step1-tap"):
+        return False
+    xml = wait_text("Final confirmation", tag + "-step2")
+    if "step 2 of 2" not in all_text(xml):
+        return False
+    time.sleep(2.6)  # CONFIRM enables after the 2s delay
+    return tap_exact("CONFIRM — execute", tag + "-step2-tap")
+
+
+def return_agent(tag):
+    """Section isolation: every section starts from a known state
+    — shade closed, keyboard hidden, Agent foreground, scrolled
+    to top, More-state re-detected from the hierarchy (the flag
+    alone goes stale across activity recreation / Settings trips).
+    One section's failure must not cascade into the next."""
+    global more_open
+    ensure_no_shade(tag + "-preshade")
+    hide_keyboard()
+    sh(f"am start -n {PKG}/.MainActivity")
+    time.sleep(2)
+    xml = wait_text("Talk", tag)
+    xml = ensure_no_shade(tag + "-shade")
+    if find_exact(xml, "Talk") is None:
+        sh(f"am start -n {PKG}/.MainActivity"); time.sleep(2)
+        xml = ensure_no_shade(tag + "-shade2")
+    scroll_to_top(tag + "-top")
+    xml = ensure_no_shade(tag + "-agent")
+    more_open = find_exact(xml, "Less") is not None
+    print(f"  return_agent {tag}: Talk visible="
+          f"{visible(xml, find_exact(xml, 'Talk'))} "
+          f"more_open={more_open} shade={shade_open(xml)}")
+    return xml
+
+
 _orig_excepthook = sys.excepthook
 def _abort_report(exc_type, exc, tb):
     if issubclass(exc_type, SmokeAbort):
@@ -610,15 +749,6 @@ section("stop")
 # on a key instead of Stop (run #10: screen stayed "Working…").
 hide_keyboard(); time.sleep(0.5)
 
-def tap_stop(tag):
-    xml = dump(tag)
-    stop = find_exact(xml, "Stop")
-    if stop is not None and not visible(xml, stop):
-        swipe_mid(down=True)
-        xml = dump(tag + "-scrolled"); stop = find_exact(xml, "Stop")
-    print("  " + describe(xml, "Stop"))
-    return bool(stop is not None and visible(xml, stop) and tap(stop))
-
 check("Stop tappable", tap_stop("05-before-stop"))
 time.sleep(1)
 # Poll: Stop must immediately clear any in-progress status to an
@@ -668,123 +798,6 @@ xml = dump("07-after-stop-command")
 check("no phantom-task queue after Stop",
       find(xml, "Stopping current task") is None)
 
-
-# --- expanded core acceptance (run 23 green baseline) ---
-def wait_text(needle, tag, tries=12):
-    xml = ""
-    for _ in range(tries):
-        xml = dump(tag)
-        if needle.lower() in all_text(xml).lower():
-            return xml
-        time.sleep(1)
-    return xml
-
-def scroll_until_text(needle, tag, tries=6):
-    """Result card sits below Diagnosis+More in one-screen UI, so
-    poll while scrolling down until the text enters hierarchy."""
-    xml = wait_text(needle, tag, tries=4)
-    for i in range(tries):
-        if needle.lower() in all_text(xml).lower():
-            return xml
-        scroll_content(down=True)
-        xml = dump(f"{tag}-scroll{i}")
-    return xml
-
-def scroll_until_all(needles, tag, tries=8):
-    """Wait for EVERY needle without scrolling away from it.
-
-    Run #43 (only list-notes EN+AR failed): type_command returns
-    as soon as Run is tapped, so the first dump can precede the
-    async result. The old loop then scrolled DOWN; when the
-    result card (rendered first, at the top) arrived it was
-    above the fold / out of the hierarchy, and further down
-    scrolls could never recover it. Fix: poll IN PLACE first
-    (async result + app now scrolls terminal results to top),
-    then alternate a safe scroll_to_top recovery with one
-    gentle down-scroll, checking after every step. Never drag
-    down from the top edge (run #42 shade cascade)."""
-    xml = ensure_no_shade(tag)
-    for i in range(10):  # in-place poll: result is async
-        if all(n in all_text(xml) for n in needles):
-            return xml
-        if foreground_pkg() != PKG:
-            # Run #47: launcher during list-notes. Recover so the
-            # section (and later ones) can proceed; the needles
-            # check below still decides pass/fail honestly.
-            ensure_app_foreground(tag + "-poll")
-            xml = dump(f"{tag}-recovered{i}")
-            continue
-        time.sleep(1)
-        xml = dump(f"{tag}-poll{i}")
-    for i in range(tries):
-        if all(n in all_text(xml) for n in needles):
-            return xml
-        xml = scroll_to_top(f"{tag}-top{i}")
-        if all(n in all_text(xml) for n in needles):
-            return xml
-        hide_keyboard()
-        swipe_gentle(down=True)  # finger up only
-        xml = ensure_no_shade(f"{tag}-scroll{i}")
-    print(f"  scroll_until_all {tag} missing="
-          f"{[n for n in needles if n not in all_text(xml)]!r} "
-          f"status={status_text(xml)!r}")
-    return xml
-
-def foreground_pkg():
-    out = sh("dumpsys activity activities | grep -E "
-             "'topResumedActivity|mResumedActivity' | head -n 3")
-    m = re.search(r"([a-z][\w.]+)/[\w.$]+", out)
-    return m.group(1) if m else ""
-
-def wait_pkg(pkg, tries=12):
-    got = ""
-    for _ in range(tries):
-        got = foreground_pkg()
-        if got == pkg:
-            return got
-        time.sleep(1)
-    return got
-
-def tap_exact(name, tag):
-    return tap_visible(name, tag)
-
-def confirm_two_step(tag):
-    """Risky gate: step 1 -> step 2 (2s deliberate delay) -> execute."""
-    xml = wait_text("Risky action", tag + "-step1")
-    if "step 1 of 2" not in all_text(xml):
-        print(f"  no step-1 dialog; texts={all_text(xml)[:300]!r}")
-        return False
-    if not tap_exact("I understand — continue", tag + "-step1-tap"):
-        return False
-    xml = wait_text("Final confirmation", tag + "-step2")
-    if "step 2 of 2" not in all_text(xml):
-        return False
-    time.sleep(2.6)  # CONFIRM enables after the 2s delay
-    return tap_exact("CONFIRM — execute", tag + "-step2-tap")
-
-def return_agent(tag):
-    """Section isolation: every section starts from a known state
-    — shade closed, keyboard hidden, Agent foreground, scrolled
-    to top, More-state re-detected from the hierarchy (the flag
-    alone goes stale across activity recreation / Settings trips).
-    One section's failure must not cascade into the next."""
-    global more_open
-    ensure_no_shade(tag + "-preshade")
-    hide_keyboard()
-    sh(f"am start -n {PKG}/.MainActivity")
-    time.sleep(2)
-    xml = wait_text("Talk", tag)
-    xml = ensure_no_shade(tag + "-shade")
-    if find_exact(xml, "Talk") is None:
-        sh(f"am start -n {PKG}/.MainActivity"); time.sleep(2)
-        xml = ensure_no_shade(tag + "-shade2")
-    scroll_to_top(tag + "-top")
-    xml = ensure_no_shade(tag + "-agent")
-    more_open = find_exact(xml, "Less") is not None
-    print(f"  return_agent {tag}: Talk visible="
-          f"{visible(xml, find_exact(xml, 'Talk'))} "
-          f"more_open={more_open} shade={shade_open(xml)}")
-    return xml
 
 section("calculator")
 return_agent("08-before-calculator")
