@@ -27,6 +27,16 @@ def dump(name):
     xml = sh("cat /sdcard/window_dump.xml")
     with open(os.path.join(OUT, name + ".xml"), "w") as f:
         f.write(xml)
+    # Always log what is actually on screen, so a failure is
+    # diagnosable from the CI log alone (no artifact download).
+    seen = []
+    for node in nodes(xml):
+        for attr in ("text", "content-desc"):
+            v = (node.get(attr) or "").strip()
+            if v and v not in seen:
+                seen.append(v[:60])
+    print(f"[dump {name}] nodes={len(nodes(xml))} xml_bytes={len(xml)} "
+          f"texts={seen[:80]}")
     return xml
 
 def shot(name):
@@ -49,20 +59,50 @@ def find(xml, needle):
                 return node
     return None
 
-def screen_h(xml):
-    try:
-        m=re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",
-                   ET.fromstring(xml).get("bounds",""))
-        return int(m.group(4)) if m else 10**9
-    except Exception:
-        return 10**9
+BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+def bounds_of(node):
+    if node is None: return None  # NOT `not node`: leaf Elements are falsy
+    m = BOUNDS.match(node.get("bounds", ""))
+    return tuple(map(int, m.groups())) if m else None
+
+def screen_size(xml):
+    # <hierarchy> itself has no bounds; the first (root frame)
+    # node covers the display. Do NOT use max extent over all
+    # nodes: below-fold ScrollView children extend past the
+    # screen and would inflate it.
+    ns = nodes(xml)
+    if ns:
+        b = bounds_of(ns[0])
+        if b and b[2] > b[0] and b[3] > b[1]:
+            return b[2], b[3]
+    w = h = 0
+    for node in ns:
+        b = bounds_of(node)
+        if b:
+            w, h = max(w, b[2]), max(h, b[3])
+    return w, h
 
 def visible(xml,node):
-    if not node: return False
-    m=re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.get("bounds",""))
-    if not m: return False
-    x1,y1,x2,y2=map(int,m.groups())
-    return x2>x1 and y2>y1 and y1>=0 and y2<=screen_h(xml)
+    """Tappable on screen: non-empty bounds whose centre lies
+    inside the display. (Fully-contained was too strict for a
+    panel touching the nav bar; centre-on-screen is what a tap
+    needs, and off-fold ScrollView nodes get clipped/empty or
+    below-screen bounds, which this still rejects.)"""
+    b = bounds_of(node)
+    if not b: return False
+    x1,y1,x2,y2 = b
+    if x2<=x1 or y2<=y1: return False
+    w,h = screen_size(xml)
+    return 0 <= (x1+x2)//2 <= w and 0 <= (y1+y2)//2 <= h
+
+def describe(xml, needle):
+    node = find_exact(xml, needle)
+    if node is None:
+        return f"{needle!r}: NOT IN HIERARCHY screen={screen_size(xml)}"
+    return (f"{needle!r}: text={node.get('text')!r} "
+            f"desc={node.get('content-desc')!r} "
+            f"bounds={node.get('bounds')} screen={screen_size(xml)}")
 
 def find_exact(xml,needle):
     for node in nodes(xml):
@@ -87,10 +127,11 @@ def check(name, cond, detail=""):
 def type_command(text):
     xml = dump("before-type")
     field = find_exact(xml, "Command input")
-    if field and not visible(xml,field):
+    if field is not None and not visible(xml,field):
         sh("input swipe 540 1800 540 700 300"); time.sleep(1)
         xml=dump("before-type-scrolled"); field=find_exact(xml,"Command input")
-    if not field or not tap(field):
+    print("  " + describe(xml, "Command input"))
+    if field is None or not tap(field):
         return False
     time.sleep(0.8)
     sh("input keyevent 123")  # move to end
@@ -104,10 +145,11 @@ def type_command(text):
     if text.lower() not in xml.lower():
         print(f"  typed text not in hierarchy for {text!r}")
     run = find_exact(xml, "Run command")
-    if run and not visible(xml,run):
+    if run is not None and not visible(xml,run):
         sh("input swipe 540 1800 540 700 300"); time.sleep(1)
         xml=dump("typed-scrolled"); run=find_exact(xml,"Run command")
-    return bool(run and visible(xml,run) and tap(run))
+    print("  " + describe(xml, "Run command"))
+    return bool(run is not None and visible(xml,run) and tap(run))
 
 # --- launch ---
 sh(f"am force-stop {PKG}")
@@ -117,11 +159,15 @@ time.sleep(4)
 xml = dump("01-launch"); shot("01-launch")
 check("app launches to Agent screen", find(xml, "What should I do") is not None)
 check("Talk button present and visible on launch",
-      visible(xml, find_exact(xml, "Talk")))
+      visible(xml, find_exact(xml, "Talk")), describe(xml, "Talk"))
 check("Command input present and visible on launch",
-      visible(xml, find_exact(xml, "Command input")))
+      visible(xml, find_exact(xml, "Command input")),
+      describe(xml, "Command input"))
 check("Stop button present and visible on launch",
-      visible(xml, find_exact(xml, "Stop")))
+      visible(xml, find_exact(xml, "Stop")), describe(xml, "Stop"))
+check("Run command present and visible on launch",
+      visible(xml, find_exact(xml, "Run command")),
+      describe(xml, "Run command"))
 
 # --- model-state honesty on fresh install ---
 check("no fake ready executor on fresh install",
@@ -158,10 +204,11 @@ check("identity answer is honest about missing model",
 # --- Stop clears state, next command still runs ---
 xml = dump("05-before-stop")
 stop = find_exact(xml, "Stop")
-if stop and not visible(xml,stop):
+if stop is not None and not visible(xml,stop):
     sh("input swipe 540 1800 540 700 300"); time.sleep(1)
     xml=dump("05-before-stop-scrolled"); stop=find_exact(xml,"Stop")
-check("Stop tappable", bool(stop and visible(xml,stop) and tap(stop)))
+check("Stop tappable", bool(stop is not None and visible(xml,stop) and tap(stop)),
+      describe(xml, "Stop"))
 time.sleep(1)
 xml = dump("06-after-stop"); shot("06-after-stop")
 check("Stop reports ready state",
