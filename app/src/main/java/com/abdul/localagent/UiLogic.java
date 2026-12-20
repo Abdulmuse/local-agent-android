@@ -117,6 +117,21 @@ public final class UiLogic {
         return statusLine(result);
     }
 
+    /** v0.25 diagnosis row: check/cross + label + value. */
+    public static String diagLine(boolean ok, String label, String value) {
+        return (ok ? "\u2713 " : "\u2717 ") + label + ": " + value;
+    }
+    /** Commands that can run with accessibility OFF (intents/tools/device). */
+    public static boolean worksWithoutAccessibility(String cmd) {
+        if (cmd == null) return false;
+        String l = cmd.trim().toLowerCase(java.util.Locale.ROOT);
+        String[] ok = {"open ", "launch ", "flashlight", "torch", "calculate",
+            "what model", "battery", "volume", "timer", "alarm", "note that",
+            "list notes", "doctor", "diagnostics", "what time", "flip a coin",
+            "convert", "افتح", "شغل الكشاف", "احسب"};
+        for (String k : ok) if (l.startsWith(k) || l.contains(k)) return true;
+        return false;
+    }
     public static boolean isWarningBadge(String badge) {
         if (badge == null) return false;
         String b = badge.toLowerCase(java.util.Locale.ROOT);

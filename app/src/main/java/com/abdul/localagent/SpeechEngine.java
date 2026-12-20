@@ -137,6 +137,7 @@ public final class SpeechEngine {
         } catch (Exception e) { return false; }
     }
     public boolean isBusy() { return state != 0; }
+    public long sessionGen() { return sessionGen; }
     public boolean isTranscribing() { return state == 2; }
     /** Hard reset: invalidate the session; late results are dropped. */
     public void cancel() {
@@ -238,6 +239,7 @@ public final class SpeechEngine {
                 }
                 cb.onStatus("Transcribing on-device… (" + lastDiagnostics + ")");
                 String text = transcribe(cap.pcm);
+                if (gen != sessionGen) return; // Stop/timeout won
                 // Empty = model heard silence-equivalent (host-verified:
                 // silence -> "language None<asr_text>"). Retry ladder:
                 // raw unprocessed PCM (in case gain/trim hurt), then

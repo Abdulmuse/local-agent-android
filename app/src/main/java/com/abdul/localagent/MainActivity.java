@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private boolean showModelInfo = false;
     private boolean showRisks = false;
     private boolean showTips = false;
+    private boolean showMore = false;
     private boolean showProtections = false;
     private boolean logsUnlocked = false;
     private SpeechEngine speech;
@@ -1038,8 +1039,8 @@ public class MainActivity extends Activity {
                 speech.isRecording() ? "Listening… tap to stop" : "🎙  Talk",
                 BTN_PRIMARY, R.drawable.ic_mic, v -> startVoice(false));
         mic.setContentDescription("Talk");
-        mic.setMinHeight(dp(64));
-        mic.setTextSize(19);
+        mic.setMinHeight(dp(84));
+        mic.setTextSize(22);
         micButton = mic;
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1093,6 +1094,59 @@ public class MainActivity extends Activity {
                     + "unknown screens go to the local vision model — all on this "
                     + "phone, no internet needed.", 14, cMuted, false);
 
+
+        // v0.25 self-diagnosis ALWAYS visible: why Poco differs.
+        LinearLayout diag = card(content);
+        text(diag, "Diagnosis v0.25", 16, cText, true);
+        boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        long voiceBytes = LocalModelEngine.modelFile(getFilesDir(),
+                "whisper-small-asr").length()
+                + LocalModelEngine.mmprojFile(getFilesDir(),
+                "whisper-small-asr").length();
+        text(diag, UiLogic.diagLine(a11y, "Accessibility",
+                a11y ? "ON" : "OFF — tap Fix"), 14, a11y ? cGreen : cAmber, true);
+        if (!a11y) button(diag, "Fix accessibility", BTN_PRIMARY,
+                R.drawable.ic_setup, v -> startActivity(new Intent(
+                        Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        text(diag, UiLogic.diagLine(micOk, "Microphone",
+                micOk ? "granted" : "NOT granted"), 14, micOk ? cGreen : cAmber, true);
+        if (!micOk) button(diag, "Fix microphone", BTN_PRIMARY,
+                R.drawable.ic_mic, v -> requestPermissions(
+                        new String[]{Manifest.permission.RECORD_AUDIO}, 1));
+        boolean voiceOk = modelInstalled("whisper-small-asr");
+        text(diag, UiLogic.diagLine(voiceOk, "Voice model",
+                voiceOk ? "installed " + (voiceBytes/1048576) + " MB"
+                        : "not installed (" + (voiceBytes/1048576)
+                          + " MB partial)"), 14, voiceOk ? cGreen : cAmber, true);
+        if (!voiceOk) button(diag, "Fix voice — install offline voice",
+                BTN_PRIMARY, R.drawable.ic_download,
+                v -> confirmInstall("whisper-small-asr", false));
+        text(diag, UiLogic.diagLine(active != null, "Executor model",
+                active == null ? "not installed — quick commands only"
+                        : m.name), 14, active != null ? cGreen : cAmber, true);
+        if (active == null) button(diag, "Fix executor — install best model",
+                BTN_SECONDARY, R.drawable.ic_download,
+                v -> confirmInstall(AgentQuality.BEST_MODEL_ID, true));
+        String lastErr = prefs.getString("voice_last_error", "");
+        text(diag, "Last error: " + (lastErr == null || lastErr.isEmpty()
+                ? "none" : lastErr), 12.5f, cMuted, false);
+        LinearLayout diagRow = row(diag, 6);
+        button(diagRow, "Test voice", BTN_SECONDARY, R.drawable.ic_mic,
+                v -> startVoice(true));
+        button(diagRow, "Share diagnostics", BTN_GHOST, R.drawable.ic_setup,
+                v -> shareDiagnostics(a11y, micOk, voiceOk, voiceBytes, active));
+        button(content, showMore || detailed() ? "Less" : "More",
+                BTN_GHOST, 0, v -> { showMore = !showMore; render(true); });
+        if (!showMore && !detailed()) {
+            if (!resultText.isEmpty()) {
+                LinearLayout res0 = card(content);
+                text(res0, "Result", 13, cMuted, true);
+                resultView = text(res0, resultText, 16, cText, false);
+                resultView.setTextIsSelectable(true);
+            } else resultView = null;
+            return;
+        }
         LinearLayout status = card(content);
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
@@ -1239,6 +1293,23 @@ public class MainActivity extends Activity {
      *  work?", shown in Agent + Setup. Never assumes; checks permission,
      *  imported ASR files, native lib, Android recognizer availability,
      *  and the last recorded voice error. */
+    private void shareDiagnostics(boolean a11y, boolean micOk,
+            boolean voiceOk, long voiceBytes, String active) {
+        String txt = "Local Agent v0.25 diagnostics\n"
+            + "Accessibility: " + (a11y ? "ON" : "OFF") + "\n"
+            + "Microphone: " + (micOk ? "granted" : "not granted") + "\n"
+            + "Voice model: " + (voiceOk ? "installed " : "not installed ")
+            + (voiceBytes/1048576) + " MB\n"
+            + "Executor: " + (active == null ? "none" : active) + "\n"
+            + "Speech: " + speech.status() + "\n"
+            + "Last voice error: " + prefs.getString("voice_last_error","none")
+            + "\nStatus: " + statusText;
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, txt);
+        startActivity(Intent.createChooser(i, "Share diagnostics"));
+    }
+
     private String voiceDiagSummary() {
         boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
@@ -1366,6 +1437,15 @@ public class MainActivity extends Activity {
                         + "to stop (on-device Qwen3-ASR).");
                 if (micButton != null)
                     micButton.setText("Listening… tap to stop");
+                final long vgen = speech.sessionGen();
+                taskWatchdog.postDelayed(() -> {
+                    if (speech.isTranscribing()) {
+                        speech.cancel(); hideMicMeter();
+                        String m = "Voice timed out transcribing (45s) and was reset. "
+                            + "Tap Talk and try a short command, or type it.";
+                        saveVoiceError(m); setResult(m); render(true);
+                    }
+                }, 45_000);
                 speech.listen(new SpeechEngine.Callback() {
                     public void onLevel(double rms, long elapsedMs) {
                         runOnUiThread(() -> {
@@ -1584,6 +1664,16 @@ public class MainActivity extends Activity {
         // foreground app — commands are typed while Local Agent itself
         // is in the foreground. Only screen-operating steps inherit a
         // hard-denied foreground app.
+        if (AgentAccessibilityService.instance == null
+                && !UiLogic.worksWithoutAccessibility(command)) {
+            setResult("Accessibility is OFF, so I cannot tap/scroll/read "
+                    + "other apps yet. Tap Fix accessibility in the "
+                    + "diagnosis card above, enable Local Agent, then "
+                    + "retry. Open app, flashlight, calculator, notes "
+                    + "and doctor still work without it.");
+            render(true);
+            return;
+        }
         int req = ConfirmGate.requiredForCommand(command, pkg,
                 prefs.getBoolean("strict_mode", false));
         if (req < 0) {
