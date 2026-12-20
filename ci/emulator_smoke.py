@@ -119,6 +119,12 @@ def status_text(xml):
     node = find_exact(xml, "Agent status")
     return (node.get("text") or "") if node is not None else ""
 
+def texts(xml):
+    """All visible text/content-desc values joined (diagnostics)."""
+    return " | ".join(((n.get("text") or "") + " " +
+                       (n.get("content-desc") or ""))
+                      for n in nodes(xml))
+
 def tap(node):
     m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not m:
