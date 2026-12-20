@@ -701,6 +701,24 @@ public class LogicTests {
         check("status error ready",
                 UiLogic.statusLine("Voice error: no match")
                         .equals("Ready."));
+        // Run #20: empty result / re-render must preserve stopped
+        // status until a real next command supersedes it.
+        check("nextStatus empty preserves stopped",
+                UiLogic.nextStatus("Stopped. Ready.", "")
+                        .equals("Stopped. Ready."));
+        check("nextStatus null preserves stopped",
+                UiLogic.nextStatus("Stopped. Ready.", null)
+                        .equals("Stopped. Ready."));
+        check("nextStatus empty no current is initial",
+                UiLogic.nextStatus("", "")
+                        .equals("Ready. Give me a command."));
+        check("nextStatus real command supersedes stopped",
+                UiLogic.nextStatus("Stopped. Ready.", "Working…")
+                        .equals("Working…"));
+        check("nextStatus stop supersedes working",
+                UiLogic.nextStatus("Working…",
+                        "Nothing was running. Ready. Give me a command.")
+                        .equals("Nothing was running. Ready."));
 
 
         // ---- Encrypted notes + reminders (pure logic) ----
