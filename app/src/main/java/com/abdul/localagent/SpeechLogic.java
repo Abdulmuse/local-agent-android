@@ -308,4 +308,93 @@ public final class SpeechLogic {
         for (int i = 0; i < 10; i++) b.append(i < blocks ? '▇' : '▁');
         return b.toString();
     }
+
+    /** Streaming level smoother: fast attack, slow decay, peak-hold.
+     *  Raw 50ms RMS jittered the meter and hid whether speech was
+     *  actually detected; this gives a stable live readout plus a
+     *  heardSpeech flag the UI can show ("● hearing you"). Pure. */
+    public static final class LevelSmoother {
+        private double level = 0, peak = 0;
+        public boolean heardSpeech = false;
+        public double feed(double rms) {
+            if (rms > Vad.FLOOR) heardSpeech = true;
+            // Attack instantly, decay ~15%/frame so pauses don't flicker.
+            level = rms >= level ? rms : level * 0.85 + rms * 0.15;
+            peak = Math.max(rms, peak * 0.97);
+            return level;
+        }
+        public double level() { return level; }
+        public double peak() { return peak; }
+        public void reset() { level = 0; peak = 0; heardSpeech = false; }
+    }
+
+    /** Normalize a voice transcript into a command: strip fillers and
+     *  wake words, fix the ASR confusions seen on-device (whats app,
+     *  you tube, wi fi, blue tooth, flash light, scroll dawn), drop
+     *  trailing punctuation. Content words are never invented; Arabic
+     *  text passes through apart from filler stripping. Pure. */
+    public static String normalizeVoiceCommand(String raw) {
+        if (raw == null) return "";
+        String t = cleanTranscript(raw).trim()
+                .replaceAll("[.!?]+$", "").trim();
+        // Leading fillers / politeness / wake words (repeatable).
+        for (int guard = 0; guard < 4; guard++) {
+            String low = t.toLowerCase(java.util.Locale.ROOT);
+            String stripped = null;
+            for (String f : new String[]{"um ", "uh ", "erm ", "please ",
+                    "agent ", "hey agent ", "ok agent ", "okay agent "}) {
+                if (low.startsWith(f)) {
+                    stripped = t.substring(f.length()).trim();
+                    break;
+                }
+            }
+            if (stripped == null) break;
+            t = stripped;
+        }
+        // Known ASR splits/confusions, whole-word only.
+        t = t.replaceAll("(?i)\\bwhats app\\b", "WhatsApp")
+             .replaceAll("(?i)\\bwhat's app\\b", "WhatsApp")
+             .replaceAll("(?i)\\byou tube\\b", "YouTube")
+             .replaceAll("(?i)\\bwi fi\\b", "wifi")
+             .replaceAll("(?i)\\bblue tooth\\b", "bluetooth")
+             .replaceAll("(?i)\\bflash light\\b", "flashlight")
+             .replaceAll("(?i)\\bscrol\\b", "scroll")
+             .replaceAll("(?i)\\b(scroll) dawn\\b", "$1 down")
+             .replaceAll("(?i)\\b(scroll) doun\\b", "$1 down")
+             .replaceAll("\\s+", " ").trim();
+        return t;
+    }
+
+    /** Should the user confirm/edit this transcript before it runs?
+     *  Deterministic safe commands auto-run (Skydive-fast); anything
+     *  the parser doesn't recognize (model task) or that needs a
+     *  confirmation gate gets an edit/run step first, so a misheard
+     *  word never silently drives the phone. Pure. */
+    public static boolean needsTranscriptConfirm(String command) {
+        if (command == null || command.trim().isEmpty()) return true;
+        java.util.List<CommandParser.Step> steps =
+                CommandParser.parse(command);
+        for (CommandParser.Step s : steps)
+            if (s.kind == CommandParser.Kind.UNKNOWN) return true;
+        return ConfirmGate.requiredForCommand(command, null, false) > 0;
+    }
+
+    /** Latency line for the fixed panel: voice + execution measured
+     *  on this phone, never estimated. -1 = not measured yet. */
+    public static String latencyLine(long sttMs, long execMs) {
+        if (sttMs < 0 && execMs < 0) return "";
+        StringBuilder b = new StringBuilder();
+        if (sttMs >= 0) b.append("Voice ").append(formatMs(sttMs));
+        if (execMs >= 0) {
+            if (b.length() > 0) b.append(" · ");
+            b.append("Done in ").append(formatMs(execMs));
+        }
+        if (sttMs >= 0 && execMs >= 0)
+            b.append(" · total ").append(formatMs(sttMs + execMs));
+        return b.toString();
+    }
+    static String formatMs(long ms) {
+        return ms < 1000 ? ms + "ms"
+                : String.format(java.util.Locale.ROOT, "%.1fs", ms / 1000.0);
+    }
 }

@@ -259,8 +259,8 @@ public final class SpeechEngine {
                 if (text.isEmpty())
                     cb.onError("Didn't catch that — ASR returned empty ("
                             + lastDiagnostics + ").");
-                else cb.onText(text, whisperReady()
-                            ? "voice:whisper-local" : "voice:qwen3-asr-local");
+                else cb.onText(text, lastEngine.isEmpty()
+                            ? "voice:local" : lastEngine);
             } catch (Throwable e) {
                 if (gen == sessionGen)
                     cb.onError("Speech failed: " + e.getMessage()
@@ -415,16 +415,22 @@ public final class SpeechEngine {
         return transcribe(pcm, promptFor(language()));
     }
 
-    private synchronized String transcribe(float[] pcm, String prompt)
+    private boolean qwenReady() {
+        return LlamaEngine.nativeOk() && ggufImported() && mmprojImported();
+    }
+    /** Which engine produced the last transcript (for source label). */
+    private volatile String lastEngine = "";
+    public String lastEngine() { return lastEngine; }
+
+    private String transcribeWhisper(float[] pcm) throws Exception {
+        String text = whisper.transcribe(pcm, language());
+        lastDiagnostics = lastDiagnostics
+                + ", engine=whisper-small/sherpa-onnx";
+        lastEngine = "voice:whisper-local";
+        return text == null ? "" : text.trim();
+    }
+    private String transcribeQwen(float[] pcm, String prompt)
             throws Exception {
-        long t0 = System.currentTimeMillis();
-        try {
-        if (whisperReady()) {
-            String text = whisper.transcribe(pcm, language());
-            lastDiagnostics = lastDiagnostics
-                    + ", engine=whisper-small/sherpa-onnx";
-            return text;
-        }
         ensureLoadedLocked();
         String raw = LlamaEngine.transcribe(handle, prompt, pcm);
         String diag = LlamaEngine.lastDiag();
@@ -437,7 +443,54 @@ public final class SpeechEngine {
         if (raw == null)
             throw new IllegalStateException("transcription failed: "
                     + LlamaEngine.lastError());
+        lastEngine = "voice:qwen3-asr-local";
         return cleanTranscript(raw);
+    }
+
+    /** Auto fallback across BOTH in-app engines: Whisper first, and
+     *  if it returns empty or throws and Qwen3-ASR is also installed,
+     *  try Qwen on the same audio (and vice versa). One engine's
+     *  silence-equivalent result no longer ends the attempt; the
+     *  caller still falls back to Android's recognizer after this. */
+    private synchronized String transcribe(float[] pcm, String prompt)
+            throws Exception {
+        long t0 = System.currentTimeMillis();
+        try {
+            Exception firstError = null;
+            if (whisperReady()) {
+                try {
+                    String text = transcribeWhisper(pcm);
+                    if (!text.isEmpty()) return text;
+                    lastDiagnostics = lastDiagnostics
+                            + ", whisper empty";
+                } catch (Exception e) {
+                    firstError = e;
+                    lastDiagnostics = lastDiagnostics
+                            + ", whisper failed: " + e.getMessage();
+                }
+                if (qwenReady()) {
+                    String text = transcribeQwen(pcm, prompt);
+                    if (!text.isEmpty()) {
+                        lastDiagnostics = lastDiagnostics
+                                + ", qwen fallback heard it";
+                        return text;
+                    }
+                }
+                if (firstError != null && !qwenReady()) throw firstError;
+                return "";
+            }
+            try {
+                String text = transcribeQwen(pcm, prompt);
+                if (!text.isEmpty()) return text;
+            } catch (Exception e) {
+                firstError = e;
+            }
+            if (whisperReady()) {
+                String text = transcribeWhisper(pcm);
+                if (!text.isEmpty()) return text;
+            }
+            if (firstError != null) throw firstError;
+            return "";
         } finally {
             lastTranscribeMs = System.currentTimeMillis() - t0;
         }

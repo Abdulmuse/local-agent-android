@@ -917,13 +917,13 @@ public final class AgentEngine {
                     case "sound": action = Settings.ACTION_SOUND_SETTINGS; break;
                     case "battery":
                         action = Settings.ACTION_BATTERY_SAVER_SETTINGS; break;
-                    case "airplane mode":
+                    case "airplanemode": case "airplane mode":
                         action = Settings.ACTION_AIRPLANE_MODE_SETTINGS; break;
-                    case "mobile data":
+                    case "mobiledata": case "mobile data":
                         action = Settings.ACTION_DATA_ROAMING_SETTINGS; break;
                     case "hotspot":
                         action = Settings.ACTION_WIRELESS_SETTINGS; break;
-                    case "do not disturb":
+                    case "donotdisturb": case "do not disturb":
                         action = Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS;
                         break;
                     case "accessibility":
@@ -932,11 +932,21 @@ public final class AgentEngine {
                         action = Settings.ACTION_LOCATION_SOURCE_SETTINGS; break;
                     case "apps":
                         action = Settings.ACTION_APPLICATION_SETTINGS; break;
-                    default: action = Settings.ACTION_SETTINGS;
+                    case "notifications":
+                        action = Settings.ACTION_APP_NOTIFICATION_SETTINGS; break;
+                    case "privacy":
+                        action = Settings.ACTION_PRIVACY_SETTINGS; break;
+                    case "storage":
+                        action = Settings.ACTION_INTERNAL_STORAGE_SETTINGS; break;
+                    case "main": default: action = Settings.ACTION_SETTINGS;
                 }
                 try {
-                    ctx.startActivity(new Intent(action)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    Intent si = new Intent(action)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (payload.equals("notifications"))
+                        si.putExtra(Settings.EXTRA_APP_PACKAGE,
+                                ctx.getPackageName());
+                    ctx.startActivity(si);
                     return "Opened " + payload + " settings — Android "
                             + "doesn't let apps flip this switch "
                             + "silently, so the final tap is yours.";

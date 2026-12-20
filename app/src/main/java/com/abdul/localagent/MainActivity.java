@@ -87,6 +87,14 @@ public class MainActivity extends Activity {
             android.os.Looper.getMainLooper());
     private String pendingSource = "typed";
     private long pendingSttMs = -1; // measured Qwen3-ASR transcribe ms
+    /** Voice transcript awaiting edit/run confirmation (unknown or
+     *  gated commands only; safe deterministic ones auto-run). */
+    private String pendingTranscript = null;
+    private String pendingTranscriptSource = "";
+    private long pendingTranscriptSttMs = -1;
+    private String latencyText = "";
+    private final SpeechLogic.LevelSmoother levelSmoother =
+            new SpeechLogic.LevelSmoother();
     private boolean pendingVoiceAfterPermission = false;
     private boolean pendingVoiceTestOnly = false;
     private static final int REQ_IMPORT = 42;
@@ -1102,6 +1110,82 @@ public class MainActivity extends Activity {
         micLevelText.setPadding(0, dp(4), 0, 0);
         micLevelText.setVisibility(speech.isRecording()
                 ? View.VISIBLE : View.GONE);
+        if (!latencyText.isEmpty()) {
+            TextView lat = text(commandPanel, latencyText, 12.5f,
+                    cMuted, false);
+            lat.setContentDescription("Latency");
+            lat.setPadding(dp(2), dp(4), dp(2), 0);
+        }
+        if (pendingTranscript != null) {
+            TextView heard = text(commandPanel,
+                    "Heard: \"" + pendingTranscript
+                    + "\" — edit above if wrong, then Run.",
+                    14, cText, true);
+            heard.setContentDescription("Transcript confirmation");
+            heard.setPadding(dp(2), dp(8), dp(2), 0);
+            LinearLayout trow = row(commandPanel, 8);
+            Button runT = button(trow, "Run heard command",
+                    BTN_PRIMARY, R.drawable.ic_play, v -> {
+                        String cmd = commandDraft.trim().isEmpty()
+                                ? pendingTranscript : commandDraft.trim();
+                        pendingSource = pendingTranscriptSource;
+                        pendingSttMs = pendingTranscriptSttMs;
+                        pendingTranscript = null;
+                        runCommand(cmd);
+                        render(true);
+                    });
+            runT.setContentDescription("Run heard command");
+            runT.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button editT = button(trow, "Edit", BTN_SECONDARY, 0, v -> {
+                if (inputView != null) {
+                    inputView.requestFocus();
+                    inputView.setSelection(inputView.getText().length());
+                    android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showSoftInput(inputView, 0);
+                }
+            });
+            editT.setContentDescription("Edit transcript");
+            Button discardT = button(trow, "Discard", BTN_GHOST, 0, v -> {
+                pendingTranscript = null;
+                commandDraft = "";
+                setResult("Discarded heard command. Ready.");
+                render(true);
+            });
+            discardT.setContentDescription("Discard transcript");
+        }
+    }
+
+    /** Voice transcript entry point: normalize, then auto-run safe
+     *  deterministic commands instantly; unknown/gated ones wait in
+     *  the fixed panel for edit/run so a misheard word never drives
+     *  the phone silently. */
+    private void onVoiceTranscript(String rawText, String source,
+                                   long sttMs) {
+        String text = SpeechLogic.normalizeVoiceCommand(rawText);
+        if (text.isEmpty()) {
+            setResult("Heard only filler — tap Talk and say a command.");
+            return;
+        }
+        commandDraft = text;
+        if (inputView != null) inputView.setText(text);
+        hideMicMeter();
+        if (SpeechLogic.needsTranscriptConfirm(text)) {
+            pendingTranscript = text;
+            pendingTranscriptSource = source;
+            pendingTranscriptSttMs = sttMs;
+            setResult("Heard: \"" + text + "\" — check it, edit if "
+                    + "needed, then tap Run heard command.");
+            render(true);
+            return;
+        }
+        pendingTranscript = null;
+        setResult("Heard: \"" + text + "\"");
+        pendingSource = source;
+        pendingSttMs = sttMs;
+        runCommand(text);
     }
 
     // ---------------- Agent tab ----------------
@@ -1130,7 +1214,7 @@ public class MainActivity extends Activity {
 
         // Self-diagnosis ALWAYS visible: why Poco differs.
         LinearLayout diag = card(content);
-        text(diag, "Diagnosis v0.31", 16, cText, true);
+        text(diag, "Diagnosis v0.32", 16, cText, true);
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         long voiceBytes = LocalModelEngine.modelFile(getFilesDir(),
@@ -1322,7 +1406,7 @@ public class MainActivity extends Activity {
      *  and the last recorded voice error. */
     private void shareDiagnostics(boolean a11y, boolean micOk,
             boolean voiceOk, long voiceBytes, String active) {
-        String txt = "Local Agent v0.29 diagnostics\n"
+        String txt = "Local Agent v0.32 diagnostics\n"
             + "Accessibility: " + (a11y ? "ON" : "OFF") + "\n"
             + "Microphone: " + (micOk ? "granted" : "not granted") + "\n"
             + "Voice model: " + (voiceOk ? "installed " : "not installed ")
@@ -1452,6 +1536,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (speech.isRecording()) { speech.stopRecording(); return; }
+        levelSmoother.reset();
         if (speech.isTranscribing()) {
             setResult("Still transcribing your last voice command… "
                     + "tap Stop to reset voice if it is stuck.");
@@ -1476,18 +1561,25 @@ public class MainActivity extends Activity {
                 speech.listen(new SpeechEngine.Callback() {
                     public void onLevel(double rms, long elapsedMs) {
                         runOnUiThread(() -> {
+                            double smooth = levelSmoother.feed(rms);
                             if (micLevelBar != null) {
                                 micLevelBar.setVisibility(View.VISIBLE);
                                 micLevelBar.setProgress(
-                                        SpeechLogic.levelPercent(rms));
+                                        SpeechLogic.levelPercent(smooth));
                             }
-                            if (micLevelText != null)
-                                micLevelText.setText("Listening… "
-                                        + SpeechLogic.levelBars(rms)
+                            if (micLevelText != null) {
+                                micLevelText.setVisibility(View.VISIBLE);
+                                micLevelText.setText(
+                                        (levelSmoother.heardSpeech
+                                            ? "\u25cf hearing you "
+                                            : "Listening… ")
+                                        + SpeechLogic.levelBars(smooth)
                                         + " " + (elapsedMs / 1000) + "s"
-                                        + (rms < 0.002
+                                        + (!levelSmoother.heardSpeech
+                                                && elapsedMs > 2000
                                             ? " (very quiet — speak closer)"
                                             : ""));
+                            }
                         });
                     }
                     public void onText(String text, String source) {
@@ -1502,10 +1594,8 @@ public class MainActivity extends Activity {
                                         + speech.lastDiagnostics() + "]");
                                 return;
                             }
-                            setResult("Heard: \"" + text + "\"");
-                            pendingSource = source;
-                            pendingSttMs = speech.lastTranscribeMs();
-                            runCommand(text); // gated => dialog shows transcript
+                            onVoiceTranscript(text, source,
+                                    speech.lastTranscribeMs());
                         });
                     }
                     public void onError(String msg) {
@@ -1558,9 +1648,8 @@ public class MainActivity extends Activity {
                                     + "executed (test only).");
                             return;
                         }
-                        setResult("Heard: \"" + text + "\"");
-                        pendingSource = "voice:android-ondevice";
-                        runCommand(text);
+                        onVoiceTranscript(text,
+                                "voice:android-ondevice", -1);
                     }
                     public void onError(String msg) {
                         saveVoiceError(msg);
@@ -1596,9 +1685,8 @@ public class MainActivity extends Activity {
                             + "\". Nothing executed (test only).");
                     return;
                 }
-                setResult("Heard (Android fallback): \"" + text + "\"");
-                pendingSource = "voice:android-ondevice-fallback";
-                runCommand(text);
+                onVoiceTranscript(text,
+                        "voice:android-ondevice-fallback", -1);
             }
             public void onError(String msg) {
                 saveVoiceError("ASR: " + asrError + " | fallback: " + msg);
@@ -1886,6 +1974,7 @@ public class MainActivity extends Activity {
         if (!"Agent".equals(tab)) { tab = "Agent"; render(); setResult("Working…"); }
         String src = pendingSource; pendingSource = "typed";
         long sttMs = pendingSttMs; pendingSttMs = -1;
+        final long execStartMs = System.currentTimeMillis();
         repairActiveModel();
         AgentEngine engine = new AgentEngine(this);
         engine.setConfirmer(modelConfirmer());
@@ -1907,9 +1996,12 @@ public class MainActivity extends Activity {
                     // Stale worker (stopped/replaced): ignore entirely.
                     if (!taskState.finish(gen)) return;
                     boolean hadCard = resultView != null;
+                    latencyText = SpeechLogic.latencyLine(sttMs,
+                            System.currentTimeMillis() - execStartMs);
                     setResult(r);
                     speak(r);
                     if (!hadCard && "Agent".equals(tab)) render();
+                    else buildCommandPanel(); // show latency line
                 }));
     }
 

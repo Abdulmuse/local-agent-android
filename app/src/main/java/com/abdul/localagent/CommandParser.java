@@ -455,9 +455,20 @@ public final class CommandParser {
         if (m.matches()) return new Step(Kind.FAST,
                 "maps:" + raw.substring(raw.length() - m.group(1).length()).trim(), raw);
         m = java.util.regex.Pattern.compile(
-            "^(?:directions to|navigate to|route to|take me to) (.+)$").matcher(l);
+            "^(?:directions to|navigate to|route to|take me to|drive to) (.+)$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
                 "directions:" + raw.substring(raw.length() - m.group(1).length()).trim(), raw);
+        m = java.util.regex.Pattern.compile(
+            "^(?:show|find|search for) (.+?) on (?:the )?map$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "maps:" + raw.substring(raw.toLowerCase(Locale.ROOT)
+                        .indexOf(m.group(1)),
+                        raw.toLowerCase(Locale.ROOT).indexOf(m.group(1))
+                        + m.group(1).length()).trim(), raw);
+        m = java.util.regex.Pattern.compile(
+            "^nearest (.+)$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "maps:" + m.group(1).trim() + " near me", raw);
         m = java.util.regex.Pattern.compile(
             "^(?:find |search for |look for |show me )?(.+?) (?:near me|nearby|on maps|in maps|on google maps)$")
             .matcher(l);
@@ -468,18 +479,33 @@ public final class CommandParser {
         // silently: open the exact panel (one tap for the user),
         // never a model wander through Settings.
         m = java.util.regex.Pattern.compile(
-            "^(?:open )?(wi-?fi|bluetooth|nfc|display|sound|battery|"
+            "^(?:open |go to )?(wi-?fi|bluetooth|nfc|display|sound|battery|"
             + "airplane mode|mobile data|hotspot|do not disturb|"
-            + "accessibility|location|apps) settings$")
+            + "accessibility|location|apps|notifications|privacy|storage|"
+            + "brightness|volume) settings$")
             .matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
-                "settings:" + m.group(1).replace("-", ""), raw);
+                "settings:" + settingsKey(m.group(1)), raw);
         m = java.util.regex.Pattern.compile(
             "^turn (?:on|off) (wi-?fi|bluetooth|nfc|airplane mode|"
             + "do not disturb|hotspot|mobile data|location)$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
-                "settings:" + m.group(1).replace("-", ""), raw);
+                "settings:" + settingsKey(m.group(1)), raw);
+        m = java.util.regex.Pattern.compile(
+            "^(wi-?fi|bluetooth|nfc|airplane mode|hotspot|mobile data|"
+            + "location) (?:on|off)$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "settings:" + settingsKey(m.group(1)), raw);
+        // "open Settings" stays OPEN_APP (gated, CI chains rely on
+        // the two-step confirm before operating Settings).
+        if (l.equals("settings") || l.equals("go to settings"))
+            return new Step(Kind.FAST, "settings:main", raw);
         // WhatsApp: open the chat (search + tap result), NEVER send.
+        m = java.util.regex.Pattern.compile(
+            "^(?:open )?whatsapp (?:and )?(?:chat with|message|text) (.+)$")
+            .matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "whatsapp:" + raw.substring(raw.length() - m.group(1).length()).trim(), raw);
         m = java.util.regex.Pattern.compile(
             "^(?:open )?(?:whatsapp )?chat with (.+)$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
@@ -513,6 +539,16 @@ public final class CommandParser {
             "^(?:search for|find) (.+?) on youtube$").matcher(l);
         if (m.matches()) return new Step(Kind.FAST,
                 "youtube:" + m.group(1).trim(), raw);
+        m = java.util.regex.Pattern.compile(
+            "^watch (.+?) on youtube$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "youtube-play:" + raw.substring(6,
+                        raw.toLowerCase(Locale.ROOT)
+                           .lastIndexOf(" on youtube")).trim(), raw);
+        m = java.util.regex.Pattern.compile(
+            "^youtube (.+)$").matcher(l);
+        if (m.matches()) return new Step(Kind.FAST,
+                "youtube:" + raw.substring(8).trim(), raw);
         // Media keys + screenshot (device intents).
         if (l.matches("^(play|resume)( music| song| media| playback)?$"))
             return new Step(Kind.FAST, "media:play", raw);
@@ -532,5 +568,12 @@ public final class CommandParser {
             return new Step(Kind.FAST,
                 "search:" + raw.substring(raw.length() - m.group(1).length()).trim(), raw);
         return null;
+    }
+
+    static String settingsKey(String name) {
+        String k = name.replace("-", "").replace(" ", "");
+        if (k.equals("brightness")) return "display";
+        if (k.equals("volume")) return "sound";
+        return k;
     }
 }
