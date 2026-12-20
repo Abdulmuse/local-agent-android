@@ -110,6 +110,11 @@ def find_exact(xml,needle):
             return node
     return find(xml,needle)
 
+def status_text(xml):
+    """Text of the persistent fixed-panel status node, or ''."""
+    node = find_exact(xml, "Agent status")
+    return (node.get("text") or "") if node is not None else ""
+
 def tap(node):
     m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not m:
@@ -165,6 +170,10 @@ check("Command input present and visible on launch",
       describe(xml, "Command input"))
 check("Stop button present and visible on launch",
       visible(xml, find_exact(xml, "Stop")), describe(xml, "Stop"))
+check("Agent status line present and visible on launch",
+      visible(xml, find_exact(xml, "Agent status"))
+      and status_text(xml).startswith("Ready."),
+      describe(xml, "Agent status") + f" status={status_text(xml)!r}")
 check("Run command present and visible on launch",
       visible(xml, find_exact(xml, "Run command")),
       describe(xml, "Run command"))
@@ -233,8 +242,15 @@ for attempt in range(8):
     texts = " | ".join(
         ((n.get("text") or "") + " " + (n.get("content-desc") or ""))
         for n in nodes(xml)).lower()
-    if any(w in texts for w in READY_WORDS) and \
-            not any(w in texts for w in STUCK_WORDS):
+    # The result card can be below the fold (run #12); the fixed
+    # panel's status node is the authoritative, always-visible
+    # state. Require it visible + exact ready wording + not stuck.
+    st = status_text(xml).lower()
+    print(f"  agent status={status_text(xml)!r} "
+          + describe(xml, "Agent status"))
+    if visible(xml, find_exact(xml, "Agent status")) and \
+            any(w in st for w in READY_WORDS) and \
+            not any(w in st for w in STUCK_WORDS):
         ready_ok = True
         break
     if attempt == 2:
@@ -247,8 +263,10 @@ for attempt in range(8):
     time.sleep(1)
 shot("06-after-stop")
 check("Stop reports ready state", ready_ok,
-      "requires 'Stopped. Ready.'/'Nothing was running. Ready.' "
-      f"and no in-progress wording; last texts={texts[:400]!r}")
+      "requires fixed-panel Agent status "
+      "'Stopped. Ready.'/'Nothing was running. Ready.' visible "
+      f"and not stuck; status={status_text(xml)!r} "
+      f"last texts={texts[:400]!r}")
 check("command after Stop runs", type_command("scroll down"))
 time.sleep(2)
 xml = dump("07-after-stop-command")

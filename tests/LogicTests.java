@@ -657,6 +657,31 @@ public class LogicTests {
                 UiLogic.isWarningBadge("benchmark contamination"));
         check("ui warning badge null safe", !UiLogic.isWarningBadge(null));
         check("ui rank badge not warning", !UiLogic.isWarningBadge("#1 Speed"));
+        // Persistent fixed-panel status line (CI run #12).
+        check("status empty ready",
+                UiLogic.statusLine("").startsWith("Ready."));
+        check("status null ready",
+                UiLogic.statusLine(null).startsWith("Ready."));
+        check("status working",
+                UiLogic.statusLine("Working…").equals("Working…"));
+        check("status progress working",
+                UiLogic.statusLine("Thinking about the next step…")
+                        .equals("Working…"));
+        check("status listening working",
+                UiLogic.statusLine("Listening… speak now")
+                        .equals("Working…"));
+        check("status stopped ready",
+                UiLogic.statusLine("Stopped. Ready. Give me a command.")
+                        .equals("Stopped. Ready."));
+        check("status nothing running ready",
+                UiLogic.statusLine(
+                        "Nothing was running. Ready. Give me a command.")
+                        .equals("Nothing was running. Ready."));
+        check("status done ready",
+                UiLogic.statusLine("Scrolled down.").equals("Ready."));
+        check("status error ready",
+                UiLogic.statusLine("Voice error: no match")
+                        .equals("Ready."));
 
 
         // ---- Encrypted notes + reminders (pure logic) ----

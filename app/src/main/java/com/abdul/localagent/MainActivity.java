@@ -95,6 +95,10 @@ public class MainActivity extends Activity {
     private String commandDraft = "";
     private String resultText = "";
     private TextView resultView;
+    /** Persistent status in the fixed command panel (always on
+     *  screen, unlike the result card in the scroll content). */
+    private String statusText = "Ready. Give me a command.";
+    private TextView statusView;
     /** Bumped by exec() and hardStop(): a queued re-assert of the
      *  stopped status only applies if no newer command superseded it. */
     private long statusSeq = 0;
@@ -597,6 +601,14 @@ public class MainActivity extends Activity {
 
     private void setResult(String s) {
         resultText = s;
+        // Fixed-panel status updates on EVERY result path (exec
+        // Working…, progress, completion, hardStop Stopped. Ready.)
+        // so the state is visible even when the result card is
+        // below the fold. If setResult re-renders below, the panel
+        // is rebuilt from statusText.
+        statusText = UiLogic.statusLine(s);
+        if (statusView != null && statusView.getParent() != null)
+            statusView.setText(statusText);
         if (resultView != null && resultView.getParent() != null) {
             resultView.setText(s);
         } else if (!rendering && content != null
@@ -933,11 +945,19 @@ public class MainActivity extends Activity {
     private void buildCommandPanel() {
         if (commandPanel == null) return;
         commandPanel.removeAllViews();
+        statusView = null; // rebuilt below on the Agent tab
         if (!"Agent".equals(tab) || speech == null) {
             commandPanel.setVisibility(View.GONE);
             return;
         }
         commandPanel.setVisibility(View.VISIBLE);
+
+        // Persistent status line: first row of the fixed panel,
+        // always visible (Ready / Working… / Stopped. Ready.).
+        statusView = text(commandPanel, statusText, 14, cMuted, true);
+        statusView.setContentDescription("Agent status");
+        statusView.setSingleLine(true);
+        statusView.setPadding(dp(2), 0, dp(2), dp(6));
 
         EditText input = new EditText(this);
         input.setHint("e.g. open Camera then tap Photo");

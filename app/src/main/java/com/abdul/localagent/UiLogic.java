@@ -62,6 +62,36 @@ public final class UiLogic {
         return detailed;
     }
 
+    /**
+     * Persistent one-line status for the FIXED command panel.
+     * The full result lives in a card inside the scrollable content,
+     * which can be below the fold (CI run #12: Stop worked, but
+     * "Stopped. Ready." was not in the hierarchy texts). This line
+     * is always on screen, so it carries only the state:
+     * Ready / Working… / Stopped. Ready.
+     */
+    public static String statusLine(String result) {
+        if (result == null || result.trim().isEmpty())
+            return "Ready. Give me a command.";
+        String r = result.trim();
+        String l = r.toLowerCase(java.util.Locale.ROOT);
+        if (l.startsWith("stopped. ready")) return "Stopped. Ready.";
+        if (l.startsWith("nothing was running. ready"))
+            return "Nothing was running. Ready.";
+        if (l.equals("stopped.") || l.startsWith("stopped speaking"))
+            return "Stopped. Ready.";
+        String[] working = {"working", "starting", "looking at",
+                "planning", "thinking about", "acting", "checking the",
+                "waiting for your confirmation", "that didn't work",
+                "stuck for a moment", "listening", "still transcribing",
+                "in-app asr:", "step…"};
+        for (String w : working)
+            if (l.startsWith(w)) return "Working…";
+        // Arabic / generic progress lines end in an ellipsis.
+        if (r.endsWith("…") && r.length() <= 80) return "Working…";
+        return "Ready.";
+    }
+
     public static boolean isWarningBadge(String badge) {
         if (badge == null) return false;
         String b = badge.toLowerCase(java.util.Locale.ROOT);
