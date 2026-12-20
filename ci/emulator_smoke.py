@@ -25,8 +25,11 @@ failures = []
 # and no recovery loop -- can hang the run. Exceeding a budget
 # aborts immediately with the failures collected so far.
 START = time.monotonic()
-# Global stays below the workflow's 600s wrapper so artifacts upload.
-GLOBAL_BUDGET = float(os.environ.get("SMOKE_GLOBAL_TIMEOUT", "540"))
+# Global stays below the workflow's 840s wrapper so artifacts upload.
+# 540s was outgrown when sections were added (v0.33 volume-level):
+# a healthy run hit the global cap mid-Settings. Per-section budgets
+# still fail fast; this only raises the whole-run ceiling.
+GLOBAL_BUDGET = float(os.environ.get("SMOKE_GLOBAL_TIMEOUT", "780"))
 SECTION_BUDGET = float(os.environ.get("SMOKE_SECTION_TIMEOUT", "90"))
 _section = ["launch", START + SECTION_BUDGET, SECTION_BUDGET]
 
