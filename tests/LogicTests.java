@@ -2417,6 +2417,79 @@ public class LogicTests {
                 "pause music").get(0).arg.equals("media:pause"));
         check("fast screenshot", CommandParser.parse(
                 "take a screenshot").get(0).arg.equals("screenshot:"));
+        // v0.32 fast-path phrasing
+        check("fast nearest maps", CommandParser.parse(
+                "nearest pharmacy").get(0).arg
+                .equals("maps:pharmacy near me"));
+        check("fast show on map", CommandParser.parse(
+                "show Burj Khalifa on the map").get(0).arg
+                .equals("maps:Burj Khalifa"));
+        check("fast drive to", CommandParser.parse(
+                "drive to the airport").get(0).arg
+                .startsWith("directions:"));
+        check("fast watch youtube", CommandParser.parse(
+                "watch Al Jazeera live on youtube").get(0).arg
+                .equals("youtube-play:Al Jazeera live"));
+        check("fast youtube bare", CommandParser.parse(
+                "youtube lofi beats").get(0).arg
+                .equals("youtube:lofi beats"));
+        check("fast whatsapp open chat", CommandParser.parse(
+                "open whatsapp chat with Ahmed").get(0).arg
+                .equals("whatsapp:Ahmed"));
+        check("fast wifi on word order", CommandParser.parse(
+                "wifi on").get(0).arg.equals("settings:wifi"));
+        check("fast go to bluetooth settings", CommandParser.parse(
+                "go to bluetooth settings").get(0).arg
+                .equals("settings:bluetooth"));
+        check("fast notifications settings", CommandParser.parse(
+                "open notifications settings").get(0).arg
+                .equals("settings:notifications"));
+        check("fast brightness settings", CommandParser.parse(
+                "brightness settings").get(0).arg
+                .equals("settings:display"));
+        check("fast open settings main", CommandParser.parse(
+                "go to settings").get(0).arg.equals("settings:main"));
+        check("open settings stays gated open-app", CommandParser.parse(
+                "open Settings").get(0).kind
+                == CommandParser.Kind.OPEN_APP);
+        check("fast airplane key no spaces", CommandParser.parse(
+                "turn on airplane mode").get(0).arg
+                .equals("settings:airplanemode"));
+        // v0.32 voice: normalization, confirm classification, level, latency
+        check("voice normalize whats app", SpeechLogic
+                .normalizeVoiceCommand("um open whats app")
+                .equals("open WhatsApp"));
+        check("voice normalize you tube", SpeechLogic
+                .normalizeVoiceCommand("please play news on you tube.")
+                .equals("play news on YouTube"));
+        check("voice normalize scroll dawn", SpeechLogic
+                .normalizeVoiceCommand("agent scroll dawn")
+                .equals("scroll down"));
+        check("voice normalize wifi", SpeechLogic
+                .normalizeVoiceCommand("turn on wi fi")
+                .equals("turn on wifi"));
+        check("voice safe auto-runs", !SpeechLogic
+                .needsTranscriptConfirm("open Camera"));
+        check("voice fast auto-runs", !SpeechLogic
+                .needsTranscriptConfirm("indian restaurants near me"));
+        check("voice unknown confirms", SpeechLogic
+                .needsTranscriptConfirm("do the thing with the stuff"));
+        check("voice empty confirms", SpeechLogic
+                .needsTranscriptConfirm(""));
+        {
+            SpeechLogic.LevelSmoother sm = new SpeechLogic.LevelSmoother();
+            sm.feed(0.001);
+            check("level quiet not speech", !sm.heardSpeech);
+            double loudLvl = sm.feed(0.2);
+            check("level speech detected", sm.heardSpeech && loudLvl >= 0.2);
+            double decay = sm.feed(0.0);
+            check("level decays slowly", decay > 0.1 && decay < loudLvl);
+        }
+        check("latency line", SpeechLogic.latencyLine(420, 180)
+                .equals("Voice 420ms · Done in 180ms · total 600ms"));
+        check("latency exec only", SpeechLogic.latencyLine(-1, 2500)
+                .equals("Done in 2.5s"));
+        check("latency none", SpeechLogic.latencyLine(-1, -1).isEmpty());
         check("fast paths need no confirmation",
                 ConfirmGate.requiredForCommand(
                         "message Ahmed on whatsapp", null, false) == 0
