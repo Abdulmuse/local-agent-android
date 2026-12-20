@@ -25,7 +25,7 @@ jobs:
           packages: 'platform-tools'
       - name: Install SDK packages
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
       - name: JVM logic tests
         run: bash run-tests.sh
       - name: Build APK
@@ -42,14 +42,23 @@ jobs:
           hits=$(grep -rlE 'HttpURLConnection|java\.net\.Socket|OkHttp|Retrofit' app/src/main/java --include='*.java' | grep -v 'ModelDownloader.java' || true)
           if [ -n "$hits" ]; then echo "Network code outside ModelDownloader:"; echo "$hits"; exit 1; fi
           echo "OK: only ModelDownloader touches the network"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
       - name: Emulator core smoke test (API 34, x86_64)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
           disable-animations: true
+          force-avd-creation: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
           script: |
             adb install -r build/local-agent-debug.apk
             python3 ci/emulator_smoke.py ci-artifacts
