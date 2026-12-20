@@ -2831,6 +2831,34 @@ public class LogicTests {
             check("pref fuzz 2000 invariants", pFuzz);
         }
 
+        // Arabic note content must never reach Logs verbatim.
+        check("ar note is private command",
+                NotesLogic.isPrivateCommand("سجل ملاحظة سر خاص جدا")
+                && NotesLogic.isPrivateCommand("note that secret thing")
+                && !NotesLogic.isPrivateCommand("open Camera"));
+        check("ar note log description redacts content",
+                !NotesLogic.redactedDescription("سجل ملاحظة سر خاص جدا")
+                        .contains("سر")
+                && NotesLogic.redactedDescription("سجل ملاحظة سر خاص جدا")
+                        .contains("content not logged"));
+
+        // Exact CI acceptance chains must parse deterministically.
+        check("ci chain open+annotate parses",
+                CommandParser.parse(
+                    "open Settings then show me where Network is").size() == 2
+                && CommandParser.parse(
+                    "open Settings then show me where Network is")
+                    .get(1).kind == CommandParser.Kind.ANNOTATE);
+        check("ci chain open+scroll/back/home parse + gated",
+                CommandParser.parse("open Settings then scroll down")
+                    .get(1).kind == CommandParser.Kind.SCROLL
+                && CommandParser.parse("open Settings then go back")
+                    .get(1).kind == CommandParser.Kind.BACK
+                && CommandParser.parse("open Settings then go home")
+                    .get(1).kind == CommandParser.Kind.HOME
+                && ConfirmGate.requiredForCommand(
+                    "open Settings then scroll down", null, false) == 2);
+
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
