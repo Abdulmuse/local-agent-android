@@ -119,8 +119,8 @@ def status_text(xml):
     node = find_exact(xml, "Agent status")
     return (node.get("text") or "") if node is not None else ""
 
-def texts(xml):
-    """All visible text/content-desc values joined (diagnostics)."""
+def all_text(xml):
+    """All hierarchy text/content-desc values joined."""
     return " | ".join(((n.get("text") or "") + " " +
                        (n.get("content-desc") or ""))
                       for n in nodes(xml))
@@ -183,6 +183,79 @@ def type_command(text):
     print("  " + describe(xml, "Run command"))
     return bool(run is not None and visible(xml,run) and tap(run))
 
+
+# --- v0.25 one-screen helpers: Diagnosis card is tall, so More /
+# Share / status card can be below the fold (run #34: 22 failures
+# from checking/tapping them without scrolling or expanding).
+# Scroll the content (not the fixed panel) until a node is truly
+# visible/tappable, then tap it. Checks stay strict: visible()
+# centre-on-screen is still required before any tap.
+def scroll_content(down=True):
+    hide_keyboard()
+    if down:
+        sh("input swipe 540 1700 540 800 300")
+    else:
+        sh("input swipe 540 800 540 1700 300")
+    time.sleep(0.9)
+
+def scroll_to_top(tag):
+    for _ in range(4):
+        scroll_content(down=False)
+    return dump(tag)
+
+def scroll_until_visible(name, tag, tries=8):
+    xml = dump(tag)
+    for i in range(tries):
+        node = find_exact(xml, name)
+        if visible(xml, node):
+            return xml
+        # Direction from the node's own bounds when present:
+        # below the display -> scroll down, above -> scroll up.
+        # Absent from hierarchy -> search down first, then up.
+        b = bounds_of(node)
+        _, h = screen_size(xml)
+        if b and h and (b[1] + b[3]) // 2 < 0:
+            scroll_content(down=False)
+        elif b and h and (b[1] + b[3]) // 2 > h:
+            scroll_content(down=True)
+        else:
+            scroll_content(down=(i < tries // 2))
+        xml = dump(f"{tag}-scroll{i}")
+    if not visible(xml, find_exact(xml, name)):
+        print("  " + describe(xml, name))
+    return xml
+
+def tap_visible(name, tag):
+    hide_keyboard(); time.sleep(0.4)
+    xml = scroll_until_visible(name, tag)
+    node = find_exact(xml, name)
+    print("  " + describe(xml, name))
+    return bool(node is not None and visible(xml, node) and tap(node))
+
+more_open = False
+def expand_more(tag):
+    """Tap More to reveal status/examples/install cards."""
+    global more_open
+    if more_open:
+        return True
+    ok = tap_visible("More", tag)
+    if ok:
+        more_open = True
+        time.sleep(1)
+    return ok
+
+def collapse_more(tag):
+    """Tap Less back to the one-screen layout (result card near top)."""
+    global more_open
+    if not more_open:
+        return True
+    ok = tap_visible("Less", tag)
+    if ok:
+        more_open = False
+        time.sleep(1)
+        scroll_to_top(tag + "-top")
+    return ok
+
 # --- launch ---
 sh(f"am force-stop {PKG}")
 sh(f"pm grant {PKG} android.permission.RECORD_AUDIO")
@@ -197,22 +270,54 @@ check("Command input present and visible on launch",
       describe(xml, "Command input"))
 check("Stop button present and visible on launch",
       visible(xml, find_exact(xml, "Stop")), describe(xml, "Stop"))
-check("Diagnosis v0.25 visible", find_exact(xml, "Diagnosis v0.25") is not None, str(texts(xml))[:300])
-check("More button visible", find_exact(xml, "More") is not None, "")
-check("Share diagnostics visible", find_exact(xml, "Share diagnostics") is not None, "")
-check("Agent status line present and visible on launch",
-      visible(xml, find_exact(xml, "Agent status"))
-      and status_text(xml).startswith("Ready."),
-      describe(xml, "Agent status") + f" status={status_text(xml)!r}")
 check("Run command present and visible on launch",
       visible(xml, find_exact(xml, "Run command")),
       describe(xml, "Run command"))
-
-# --- model-state honesty on fresh install ---
+# Fresh install is NOT ready: no accessibility yet, no voice model,
+# no executor. Status must say so, and no OFFLINE/Ready claim may
+# appear anywhere on the launch screen (run #34 fake OFFLINE READY).
+check("Agent status honest on fresh install (not fake Ready)",
+      visible(xml, find_exact(xml, "Agent status"))
+      and status_text(xml).startswith("Setup needed"),
+      describe(xml, "Agent status") + f" status={status_text(xml)!r}")
+check("no OFFLINE READY claim on launch",
+      "OFFLINE" not in all_text(xml)
+      and "Ready \u00b7 offline" not in all_text(xml)
+      and "Ready offline" not in all_text(xml),
+      f"texts={all_text(xml)[:300]!r}")
+# Diagnosis card: scroll it into view, verify every row is honest.
+xml = scroll_until_visible("Diagnosis v0.25", "01b-diagnosis")
+check("Diagnosis v0.25 visible",
+      visible(xml, find_exact(xml, "Diagnosis v0.25")),
+      describe(xml, "Diagnosis v0.25"))
+diag = all_text(xml)
+check("diagnosis honest: a11y off, voice+executor not installed",
+      "Accessibility: OFF" in diag
+      and "Voice model: not installed" in diag
+      and "Executor model: not installed" in diag,
+      f"texts={diag[:400]!r}")
+xml = scroll_until_visible("Share diagnostics", "01c-share")
+check("Share diagnostics visible",
+      visible(xml, find_exact(xml, "Share diagnostics")),
+      describe(xml, "Share diagnostics"))
+xml = scroll_until_visible("More", "01d-more")
+check("More button visible",
+      visible(xml, find_exact(xml, "More")), describe(xml, "More"))
+# Tap More to reveal the status/install cards, verify, then Less.
+check("More expands one-screen UI", expand_more("01e-expand"))
+xml = scroll_until_visible("No executor model installed", "01f-more-open")
+check("More reveals no-executor status card",
+      visible(xml, find_exact(xml, "No executor model installed")),
+      describe(xml, "No executor model installed"))
 check("no fake ready executor on fresh install",
-      find(xml, "No executor model installed") is not None
-      or find(xml, "Ready") is None,
-      "fresh emulator has no models; UI must not claim one is ready")
+      "ACTIVE" not in all_text(xml)
+      and "Ready offline" not in all_text(xml)
+      and "Installed \u00b7 runs offline" not in all_text(xml),
+      f"texts={all_text(xml)[:400]!r}")
+check("Less collapses back to one screen", collapse_more("01g-collapse"))
+xml = dump("01h-one-screen")
+check("one-screen restored: Talk visible after Less",
+      visible(xml, find_exact(xml, "Talk")), describe(xml, "Talk"))
 
 # --- enable accessibility service via adb ---
 sh(f"settings put secure enabled_accessibility_services "
@@ -222,8 +327,17 @@ time.sleep(2)
 sh(f"am start -n {PKG}/.MainActivity")
 time.sleep(2)
 xml = dump("02-accessibility"); shot("02-accessibility")
+xml = scroll_until_visible("Diagnosis v0.25", "02b-diagnosis")
 check("accessibility service enables via adb",
-      find(xml, "Accessibility ON") is not None)
+      "Accessibility: ON" in all_text(xml),
+      f"texts={all_text(xml)[:400]!r}")
+check("More expands after accessibility on", expand_more("02c-expand"))
+xml = scroll_until_visible("Accessibility ON", "02d-a11y-chip")
+check("More reveals Accessibility ON chip",
+      visible(xml, find_exact(xml, "Accessibility ON")),
+      describe(xml, "Accessibility ON"))
+check("Less collapses after accessibility check",
+      collapse_more("02e-collapse"))
 
 # --- typed deterministic command: scroll down (own screen) ---
 check("typed 'scroll down' runs", type_command("scroll down"))
@@ -237,8 +351,8 @@ check("typed 'what model are you' runs", type_command("what model are you"))
 time.sleep(2)
 xml = dump("04-identity"); shot("04-identity")
 check("identity answer is honest about missing model",
-      find(xml, "No executor model installed") is not None
-      or find(xml, "not installed") is not None)
+      "No executor model installed yet" in all_text(xml),
+      f"texts={all_text(xml)[:400]!r}")
 
 # --- Stop clears state, next command still runs ---
 # Hide the keyboard first: it can cover the fixed panel while the
@@ -265,11 +379,11 @@ STUCK_WORDS = ("stopping current task", "finishing current task",
                "thinking about", "working", "looking at the screen",
                "planning the steps", "acting:", "acting…")
 xml = ""
-texts = ""
+stop_texts = ""
 ready_ok = False
 for attempt in range(8):
     xml = dump("06-after-stop")
-    texts = " | ".join(
+    stop_texts = " | ".join(
         ((n.get("text") or "") + " " + (n.get("content-desc") or ""))
         for n in nodes(xml)).lower()
     # The result card can be below the fold (run #12); the fixed
@@ -297,7 +411,7 @@ check("Stop reports ready state", ready_ok,
       "requires fixed-panel Agent status "
       "'Stopped. Ready.'/'Nothing was running. Ready.' visible "
       f"and not stuck; status={status_text(xml)!r} "
-      f"last texts={texts[:400]!r}")
+      f"last texts={stop_texts[:400]!r}")
 check("command after Stop runs", type_command("scroll down"))
 time.sleep(2)
 xml = dump("07-after-stop-command")
@@ -306,11 +420,6 @@ check("no phantom-task queue after Stop",
 
 
 # --- expanded core acceptance (run 23 green baseline) ---
-def all_text(xml):
-    return " | ".join(((n.get("text") or "") + " " +
-                       (n.get("content-desc") or ""))
-                      for n in nodes(xml))
-
 def wait_text(needle, tag, tries=12):
     xml = ""
     for _ in range(tries):
@@ -318,6 +427,17 @@ def wait_text(needle, tag, tries=12):
         if needle.lower() in all_text(xml).lower():
             return xml
         time.sleep(1)
+    return xml
+
+def scroll_until_text(needle, tag, tries=6):
+    """Result card sits below Diagnosis+More in one-screen UI, so
+    poll while scrolling down until the text enters hierarchy."""
+    xml = wait_text(needle, tag, tries=4)
+    for i in range(tries):
+        if needle.lower() in all_text(xml).lower():
+            return xml
+        scroll_content(down=True)
+        xml = dump(f"{tag}-scroll{i}")
     return xml
 
 def foreground_pkg():
@@ -336,11 +456,7 @@ def wait_pkg(pkg, tries=12):
     return got
 
 def tap_exact(name, tag):
-    hide_keyboard(); time.sleep(0.4)
-    xml = dump(tag)
-    node = find_exact(xml, name)
-    print("  " + describe(xml, name))
-    return bool(node is not None and visible(xml, node) and tap(node))
+    return tap_visible(name, tag)
 
 def confirm_two_step(tag):
     """Risky gate: step 1 -> step 2 (2s deliberate delay) -> execute."""
@@ -360,19 +476,21 @@ def return_agent(tag):
     hide_keyboard()
     sh(f"am start -n {PKG}/.MainActivity")
     time.sleep(2)
-    return wait_text("Talk", tag)
+    xml = wait_text("Talk", tag)
+    scroll_to_top(tag + "-top")
+    return dump(tag + "-agent")
 
 # Calculator: deterministic local tool, exact answer.
 check("typed calculator runs",
       type_command("calculate 6 times 7 plus 1"))
-xml = wait_text("43", "08-calculator"); shot("08-calculator")
+xml = scroll_until_text("43", "08-calculator"); shot("08-calculator")
 check("calculator answer is 43",
       "43" in all_text(xml), f"status={status_text(xml)!r}")
 
 # Notes EN, then Arabic via share intent (adb cannot type Arabic;
 # ACTION_SEND fills the draft and must NOT auto-run).
 check("typed note runs", type_command("note that ci acceptance note"))
-xml = wait_text("Note saved", "09-note-en")
+xml = scroll_until_text("Note saved", "09-note-en")
 check("english note saved", "Note saved" in all_text(xml),
       f"status={status_text(xml)!r}")
 hide_keyboard()
@@ -396,13 +514,13 @@ check("arabic shared text fills draft, not auto-run",
       f"status={status_text(xml)!r}")
 check("arabic command runs on Run tap",
       tap_exact("Run command", "10-arabic-run"))
-xml = wait_text("Note saved", "11-note-ar")
+xml = scroll_until_text("Note saved", "11-note-ar")
 check("arabic note saved", "Note saved" in all_text(xml),
       f"status={status_text(xml)!r}")
 
 return_agent("12-before-list")
 check("list notes runs", type_command("list notes"))
-xml = wait_text("Your notes", "12-list-notes"); shot("12-list-notes")
+xml = scroll_until_text("Your notes", "12-list-notes"); shot("12-list-notes")
 check("list notes shows EN + AR notes",
       "ci acceptance note" in all_text(xml)
       and "اختبار عربي" in all_text(xml))
@@ -416,19 +534,21 @@ check("risky confirmation appears (step 1 of 2)",
       and "Cancel — do nothing" in all_text(xml))
 check("risky cancel tappable",
       tap_exact("Cancel — do nothing", "13-risky-cancel"))
-xml = wait_text("Cancelled", "14-risky-cancelled")
+xml = scroll_until_text("Cancelled", "14-risky-cancelled")
 check("cancel executes nothing",
       "Cancelled — nothing was executed" in all_text(xml),
       f"status={status_text(xml)!r}")
 check("list notes after cancel runs", type_command("list notes"))
-xml = wait_text("Your notes", "15-notes-survive")
+xml = scroll_until_text("Your notes", "15-notes-survive")
 check("note survives cancelled delete",
       "اختبار عربي" in all_text(xml)
       and "ci acceptance note" in all_text(xml))
 
 # Models tab honesty on fresh install.
 check("Models tab tappable", tap_exact("Models tab", "16-models-tab"))
-xml = wait_text("Model presets", "16-models"); shot("16-models")
+xml = scroll_until_visible("Model presets \u2014 one tap", "16-models")
+shot("16-models")
+xml = scroll_until_visible("Current: none installed yet", "16b-models")
 mt = all_text(xml)
 check("Models tab honest: none installed, no ACTIVE, install offered",
       "none installed yet" in mt and "ACTIVE" not in mt
@@ -437,7 +557,8 @@ check("Models tab honest: none installed, no ACTIVE, install offered",
 
 # Logs tab: sessions recorded, note CONTENT never in logs.
 check("Logs tab tappable", tap_exact("Logs tab", "17-logs-tab"))
-xml = wait_text("Activity logs", "17-logs"); shot("17-logs")
+xml = scroll_until_visible("Activity logs", "17-logs"); shot("17-logs")
+xml = scroll_until_visible("Encrypted on this phone", "17b-logs")
 lt = all_text(xml)
 check("Logs tab opens with encrypted sessions",
       "Encrypted on this phone" in lt
@@ -462,6 +583,7 @@ check("annotation target visible, not tapped",
       "Network" in all_text(xml)
       and foreground_pkg() == "com.android.settings")
 xml = return_agent("21-after-annotation")
+xml = scroll_until_text("Circled", "21b-annotation-result")
 check("annotation result reported (circled, not tapped)",
       "Circled" in all_text(xml) or "is at the" in all_text(xml),
       f"status={status_text(xml)!r} texts={all_text(xml)[:300]!r}")
